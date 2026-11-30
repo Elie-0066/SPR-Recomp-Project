@@ -109,6 +109,8 @@ typedef struct VkExec {
     const void *fb_fs;                   // feedback_scan's memo: fragment shader, texture bind serial, pass serial
     uint32_t fb_serial, fb_pass, fb_sampled;
     uint32_t tex_serial, pass_serial;    // bumped by every texture or image bind and pass begin
+    VkImage snap_of[8], snap[8];         // this draw's targets it samples itself and their copies (feedback_snapshot)
+    int nsnap;
 } VkExec;
 
 typedef void (*VkExecWorkFn)(VkExec *ex, void *context);
