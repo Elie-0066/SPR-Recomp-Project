@@ -57,6 +57,7 @@ int input_mouse_direct_recent(void);
 
 // Raiders manual mouse orbit.
 int input_blocks_mouse(void);
+void input_camera_sens(float out[2]);   // TOTK_CAMERA_SENS_X / _Y as factors (1 = 100 %)
 int input_raiders_available(void);
 int input_raiders_owns_cursor(void);
 void input_raiders_cursor_tick(void);

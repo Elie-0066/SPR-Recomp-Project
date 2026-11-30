@@ -67,8 +67,10 @@ int input_raiders_orbit(uint64_t camera, float degrees[2]) {
     ikb_mouse_take(&dx, &dy);
     int active = continuous && !input_blocks_mouse() && ikb_foreground() && ikb_captured();
     int swim = __atomic_load_n(&zl_held, __ATOMIC_RELAXED);
-    degrees[0] = active ? dx * scale : 0;
-    degrees[1] = active ? dy * (cfg_bool("TOTK_MOUSE_INVERT_Y") ? scale : -scale) : 0;
+    float axis[2];
+    input_camera_sens(axis);   // TOTK_CAMERA_SENS_X / _Y, as on the right stick
+    degrees[0] = active ? dx * scale * axis[0] : 0;
+    degrees[1] = active ? dy * (cfg_bool("TOTK_MOUSE_INVERT_Y") ? scale : -scale) * axis[1] : 0;
     plat_mutex_unlock(&sample_lock);
     if (changed) ikb_cursor_update();
     return swim;

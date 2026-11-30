@@ -102,6 +102,13 @@ Other camera modes use the existing mouse-to-stick fallback. Each presented fram
 
 `TOTK_STICK_DEADZONE` (0 to 50, default 8) is the gamepad stick dead zone in percent of full deflection, the same for both sticks. It is round: a stick inside the circle reads centred, and the rest of its travel is scaled to start at 0 at the edge, so full deflection still reaches full. Raise it for a stick that drifts. The game's own dead zone applies after it.
 
+`TOTK_CAMERA_SENS_X` and `TOTK_CAMERA_SENS_Y` (10 to 300, default 100; F1 > Controls, live) scale the right stick's
+horizontal and vertical deflection as the game reads it, in percent, after the dead zone, the keyboard and the mouse
+fallback are merged (`runtime/input.c` `input_poll`). The result is clamped to the stick's range: below 100 the camera
+turns slower on that axis, above 100 a partial deflection turns faster and a full one stays full. Raiders' direct mouse
+camera applies the same factors to its horizontal and vertical motion (`runtime/raiders_mouse.c`). SPR issue #50: the
+game's vertical aim answers the stick faster than its horizontal turn.
+
 The stick direction bits (`StickLLeft` to `StickRDown`) are derived from the sticks at 50% deflection. A gamepad plugged in later is picked up within one second; with none connected the log says `input: no gamepad`.
 
 ## Nintendo Switch 2 controllers

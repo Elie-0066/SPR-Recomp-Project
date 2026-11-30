@@ -860,6 +860,8 @@ static void tab_controls(float scale) {
     static const UiTextId adaptive[] = {UI_MENU_OFF, UI_MENU_ADAPTIVE_LIGHT, UI_MENU_ADAPTIVE_STRONG};
     opt_choice("TOTK_ADAPTIVE_TRIGGERS", UI_MENU_ADAPTIVE_TRIGGERS, adaptive, 3, UI_MENU_ADAPTIVE_TRIGGERS_DESC);
     opt_slider("TOTK_STICK_DEADZONE", UI_MENU_STICK_DEADZONE, 0, 50, UI_MENU_STICK_DEADZONE_DESC, 1, "%.0f %%");
+    opt_slider("TOTK_CAMERA_SENS_X", UI_MENU_CAMERA_SENS_X, 10, 300, UI_MENU_CAMERA_SENS_X_DESC, 5, "%.0f %%");
+    opt_slider("TOTK_CAMERA_SENS_Y", UI_MENU_CAMERA_SENS_Y, 10, 300, UI_MENU_CAMERA_SENS_Y_DESC, 5, "%.0f %%");
     if (!rt_game_version && !raiders()) opt_toggle("TOTK_MOUSE_CAMERA", UI_MENU_MOUSE_CAMERA, UI_MENU_MOUSE_CAMERA_DESC);
     bool raw_orbit = input_raiders_available();
     if (raw_orbit) opt_toggle("TOTK_MOUSE_INVERT_Y", UI_MENU_MOUSE_INVERT_Y, UI_MENU_MOUSE_INVERT_Y_DESC);

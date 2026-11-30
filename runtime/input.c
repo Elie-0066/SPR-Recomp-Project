@@ -848,6 +848,31 @@ static int blocked(volatile int32_t *flag, uint64_t buttons) {
     return k && !(k == 2 && !buttons && plat_cas32(flag, 0, 2) == 2);
 }
 
+// TOTK_CAMERA_SENS_X / _Y: the right stick's horizontal and vertical deflection as the game reads it, in percent (SPR
+// issue #50: the game's vertical aim answers the stick faster than its horizontal turn). The result is clamped to the
+// stick's range, so above 100 a partial deflection grows and a full one stays full. The Raiders mouse camera applies
+// the same factors (raiders_mouse.c input_raiders_orbit). Live (cfg_version).
+static float cam_sens[2] = {-1, -1};
+static unsigned cam_sens_seen;
+
+void input_camera_sens(float out[2]) {
+    unsigned ver = cfg_version();
+    if (cam_sens[0] < 0 || ver != cam_sens_seen) {
+        cam_sens_seen = ver;
+        static const char *const keys[2] = {"TOTK_CAMERA_SENS_X", "TOTK_CAMERA_SENS_Y"};
+        for (int i = 0; i < 2; i++) {
+            double v = cfg_double(keys[i]);
+            cam_sens[i] = !isfinite(v) ? 1.f : (float)(v < 10 ? 10 : v > 300 ? 300 : v) / 100.f;
+        }
+    }
+    out[0] = cam_sens[0], out[1] = cam_sens[1];
+}
+
+static int32_t stick_scaled(int32_t v, float k) {
+    float f = (float)v * k;
+    return f > STICK_MAX ? STICK_MAX : f < -STICK_MAX ? -STICK_MAX : (int32_t)lrintf(f);
+}
+
 void input_poll(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx, int32_t *ry) {
     // The menu combo can close the menu inside poll_merged, which hides that poll's buttons.
     int text_open = g_block == 1, menu_open = g_menu == 1;
@@ -856,6 +881,9 @@ void input_poll(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx, int32_
     if (text || menu) {
         *buttons = 0; *lx = *ly = *rx = *ry = 0;
     }
+    float k[2];
+    input_camera_sens(k);
+    *rx = stick_scaled(*rx, k[0]), *ry = stick_scaled(*ry, k[1]);
     input_raiders_buttons(*buttons);
 }
 
