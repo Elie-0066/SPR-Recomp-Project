@@ -43,8 +43,21 @@ static int x86_64_v3(void) {
     return (c & (1u << 5)) != 0;   // LZCNT (ABM)
 }
 
+// The x86-64-v2 level: CMPXCHG16B, LAHF/SAHF, POPCNT, SSE3, SSSE3, SSE4.1 and SSE4.2. The game builds for it when
+// x86-64-v3 is missing (installer/steps.py Check.host, tools/build_game.py --march), more slowly (SPR issue #51).
+static int x86_64_v2(void) {
+    unsigned a, b, c, d;
+    if (!__get_cpuid(1, &a, &b, &c, &d)) return 0;
+    const unsigned sse3 = 1u << 0, ssse3 = 1u << 9, cx16 = 1u << 13, sse41 = 1u << 19, sse42 = 1u << 20,
+                   popcnt = 1u << 23;
+    const unsigned need = sse3 | ssse3 | cx16 | sse41 | sse42 | popcnt;
+    if ((c & need) != need) return 0;
+    if (!__get_cpuid(0x80000001, &a, &b, &c, &d)) return 0;
+    return (c & 1u) != 0;   // LAHF/SAHF in 64-bit mode
+}
+
 int main(void) {
-    printf("{\"x86_64_v3\": %s, ", x86_64_v3() ? "true" : "false");
+    printf("{\"x86_64_v3\": %s, \"x86_64_v2\": %s, ", x86_64_v3() ? "true" : "false", x86_64_v2() ? "true" : "false");
 #ifdef _WIN32
     // The commit limit (RAM plus page file): what all processes together can commit before allocations fail.
     MEMORYSTATUSEX mem = {.dwLength = sizeof mem};

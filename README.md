@@ -58,7 +58,8 @@ Instructions for obtaining game files are not provided.
 
 ## Requirements
 
-- Windows 10 or 11, or Linux (SteamOS included) with glibc 2.34 or later, on an x86-64 CPU with AVX2. Linux is
+- Windows 10 or 11, or Linux (SteamOS included) with glibc 2.34 or later, on an x86-64 CPU with AVX2 (a CPU
+  with SSE4.2 but no AVX2 works too, more slowly: setup compiles the game for it). Linux is
   **experimental** (see [Linux](#linux)); macOS is not supported.
 - A GPU with Vulkan 1.3 and a current driver. Tested on NVIDIA only; see [AMD graphics cards](#amd-graphics-cards).
 - 16 GB of RAM plus a large page file (the process commits about 11 GB); 32 GB is comfortable.

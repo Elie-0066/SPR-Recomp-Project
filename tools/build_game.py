@@ -821,6 +821,10 @@ def main():
     ap.add_argument('--profile', type=Path, help="totk.exe's default profile directory (default build/profile for v121, "
                                                  "build/profile-<version> otherwise, so trying another version leaves "
                                                  "the main profile alone; saves load on 1.2.1 and 1.4.3 alike)")
+    ap.add_argument('--march', default='x86-64-v3', choices=('x86-64-v3', 'x86-64-v2'),
+                    help='x86-64 level the generated C and the runtime are compiled for (x86-64 hosts only; default '
+                         'x86-64-v3). x86-64-v2 runs on CPUs without AVX2, FMA and BMI2, more slowly: each fused '
+                         'multiply-add of the game then goes through the software fma of the C library (SPR issue #51)')
     ap.add_argument('--toolchain', type=Path, help='llvm-mingw directory (with bin/clang.exe) to build with instead of '
                                                    'MSYS2 UCRT64 clang; on Linux an LLVM directory (bin/clang, '
                                                    'bin/llvm-ar) instead of the clang on PATH')
@@ -895,6 +899,10 @@ def main():
         # the libSDL3.so.0 beside it
         for lib in ('opus', 'vpx', 'zstd'):
             LINK_LIBS[LINK_LIBS.index(f'-l{lib}')] = f'-l:lib{lib}.a'
+    if args.march != 'x86-64-v3':
+        for flags in (GEN_FLAGS, RT_FLAGS):
+            if '-march=x86-64-v3' in flags:
+                flags[flags.index('-march=x86-64-v3')] = f'-march={args.march}'
     if args.sysroot and not WIN:
         # Every compile and the link: the game then needs no newer glibc than the sysroot's (the Steam Runtime's)
         sysroot = ['--target=x86_64-linux-gnu', f'--sysroot={cmd_path(args.sysroot.resolve())}']

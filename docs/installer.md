@@ -46,7 +46,9 @@ program), or setup stops with `dkb.nup_zstd`.
 ## Setup steps
 
 1. **Check.** Identify the version (above), list the RomFS, reject overlapping or linked input and output paths,
-   validate the tool paths and the translator identity, then check disk space, AVX2 and Vulkan 1.3. Space: about 3 GB
+   validate the tool paths and the translator identity, then check disk space, the CPU level and Vulkan 1.3. Without AVX2 (x86-64-v3) but with SSE4.2 (x86-64-v2) setup warns
+   (`warn.cpu_no_avx2`) and compiles the game with `tools/build_game.py --march x86-64-v2` (SPR issue #51): the same
+   results, more slowly, since each fused multiply-add goes through the software `fma` of the C library. Space: about 3 GB
    in the install folder plus the RomFS (13 GB) when it is written there, and 6 GB of work space.
 2. **Data.** Copy the ExeFS into `<dest>/exefs`. A RomFS folder is hard-linked into `<dest>/romfs` (copied when the
    install folder is on another disk), so the install runs on its own once the dump is moved or deleted (setup lists

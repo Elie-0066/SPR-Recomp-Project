@@ -283,7 +283,11 @@ class Check(Step):
             raise InstallError('check.host_probe_failed', code=r.returncode) from None
         ctx.reporter.log(f'host: {r.stdout.strip()}')
         if not host['x86_64_v3']:
-            raise InstallError('check.cpu_no_avx2')
+            # Without AVX2, FMA and BMI2 the game is compiled for x86-64-v2 (Compile passes --march), slower but the
+            # same results (SPR issue #51); an older CPU cannot run the toolchain's baseline either
+            if not host.get('x86_64_v2'):
+                raise InstallError('check.cpu_no_avx2')
+            ctx.reporter.warning('warn.cpu_no_avx2')
         if not host['loader']:
             raise InstallError('check.vulkan_missing')
         devices = host['devices']

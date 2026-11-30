@@ -546,6 +546,12 @@ class Lift(Step):
         return {'outputs': B.tree_key(gen)}
 
 
+def march(ctx):
+    """The x86-64 level to compile for: x86-64-v3, or x86-64-v2 on a CPU Check.host found without AVX2 (SPR #51)."""
+    host = getattr(ctx, 'host', None) or {}
+    return 'x86-64-v2' if host and not host.get('x86_64_v3', True) else 'x86-64-v3'
+
+
 class Compile(Step):
     id = 'compile'
 
@@ -554,7 +560,7 @@ class Compile(Step):
                         ctx.info['romfs_dir'], str(ctx.layout.llvm), str(ctx.layout.deps),
                         B.sha256(ctx.layout.clang), B.sha256(ctx.layout.ninja),
                         B.tree_key(ctx.layout.deps) if ctx.layout.deps else 'system-libraries',
-                        [(str(p), B.sha256(p)) for p in ctx.layout.dlls])
+                        [(str(p), B.sha256(p)) for p in ctx.layout.dlls], march(ctx))
 
     def current(self, ctx, record):
         exe = ctx.dest / EXE_NAME
@@ -575,6 +581,7 @@ class Compile(Step):
         args = [ctx.layout.python, ctx.layout.tools / 'build_game.py', '--version', GAME, '--expected', expected, '--gen', ctx.temp / 'gen', '--out', out,
                 '--exefs', ctx.dest / 'exefs', '--romfs', ctx.info['romfs_dir'], '--profile', ctx.dest / 'profile',
                 '--runtime', ctx.layout.runtime, '--ninja', ctx.layout.ninja, '--jobs', ctx.options.jobs, '--full-build']
+        args += ['--march', march(ctx)]
         if not uses_msys2(ctx.layout):   # MSYS2 UCRT64 is build_game.py's default toolchain (msys2_layout)
             args += ['--toolchain', ctx.layout.llvm]
         if ctx.layout.deps:

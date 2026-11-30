@@ -297,11 +297,17 @@ static void check_cpu(void) {
 #ifdef __aarch64__
     // The portable FP/SIMD lowering (simd.h) runs on every AArch64 CPU: NEON is part of the base architecture there.
     printf("cpu: AArch64 (portable FP/SIMD lowering)\n");
-#else
+#elif defined(__AVX2__)
     __builtin_cpu_init();
     int ok = __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma") && __builtin_cpu_supports("bmi2");
     printf("cpu: x86-64-v3 (AVX2, FMA, BMI2) %s\n", ok ? "present" : "MISSING");
     CHECK(ok, "the lifted code is built for x86-64-v3");
+#else
+    // tools/build_game.py --march x86-64-v2, for CPUs without AVX2 (SPR issue #51)
+    __builtin_cpu_init();
+    int ok = __builtin_cpu_supports("sse4.2") && __builtin_cpu_supports("popcnt");
+    printf("cpu: x86-64-v2 (SSE4.2, POPCNT) %s\n", ok ? "present" : "MISSING");
+    CHECK(ok, "the lifted code is built for x86-64-v2");
 #endif
 }
 

@@ -1,7 +1,7 @@
 # Building from source
 
 How to build SPR Recomp, the recompilation of *Splatoon Raiders*, from your own dump. Windows 10 or later, an x86-64
-CPU with AVX2, and a GPU with Vulkan 1.3 and `VK_EXT_external_memory_host`. Besides the dump, allow about 6 GB for the
+CPU with AVX2 (`--march x86-64-v2` builds for a CPU with SSE4.2 only, more slowly), and a GPU with Vulkan 1.3 and `VK_EXT_external_memory_host`. Besides the dump, allow about 6 GB for the
 build (1.3 GB of generated C, 0.4 GB of objects, the 300 MB executable and the shader and pipeline caches).
 
 Players who only want to play can use the [installer](installer.md) instead: it builds the game on their machine
