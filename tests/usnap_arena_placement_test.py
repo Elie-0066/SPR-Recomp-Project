@@ -82,11 +82,15 @@ int main(int argc, char **argv) {
 }
 '''
 
-# The other symbols vk_usnap.c refers to; arena_get does not reach them.
+# The other symbols vk_usnap.c refers to; arena_get does not reach them. They are defined rather than left to
+# --unresolved-symbols=ignore-all, which the MinGW linker of the Windows toolchain does not honour for a PE image.
 STUBS = r'''
 uint64_t kern_now_ns(void) { abort(); }
 void plat_mutex_lock(PlatMutex *m) { (void)m; }
 void plat_mutex_unlock(PlatMutex *m) { (void)m; }
+int rt_ab(void) { abort(); }
+void vk_completion_add(uint64_t fence, void (*fn)(void *), void *arg) { (void)fence; (void)fn; (void)arg; abort(); }
+void vmaDestroyBuffer(VmaAllocator al, VkBuffer buf, VmaAllocation alloc) { (void)al; (void)buf; (void)alloc; abort(); }
 '''
 
 CASES = [  # (TOTK_USNAP_HOST, expected placement)
