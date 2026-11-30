@@ -1128,13 +1128,19 @@ static uint64_t s_wb_cmp;   // write-back: bytes compared (shadow_lock, since th
 // write-back of it compares all of it, and a difference found beyond the narrowed end raises hwm (logged). Bytes the
 // GPU wrote past it reach guest memory up to WB_FULL_EVERY - 1 write-backs late; the GPU itself reads the shadow and
 // sees them at once. DKB_WB_NARROW=0: compare every span whole, as before.
+// The extent also comes back down (wb_decay). A transition that writes the whole span once (a level load clearing it)
+// raised hwm to the span's size for good, and every later write-back compared all 53 MiB again: SPR issue #46 measured
+// 35 fps against 55 once it came down. Each whole compare sees the true extent, so after WB_DECAY_FULLS whole compares
+// whose largest extent is at most half of hwm, hwm drops to that extent; growth is found as before, by the next whole
+// compare. DKB_WB_DECAY=0 keeps hwm at its maximum.
 #define WB_NARROW_MIN (8ull << 20)
 #define WB_FULL_EVERY 8
+#define WB_DECAY_FULLS 8
 #define WB_SPANS 16
-typedef struct { uint64_t addr, size, hwm, n; } WbSpan;
+typedef struct { uint64_t addr, size, hwm, n, peak, fulls; } WbSpan;
 static WbSpan wb_span[WB_SPANS];
-static int wb_narrow = -1, nwb_span;
-static volatile int64_t s_wb_grew;   // extent changes logged
+static int wb_narrow = -1, wb_decay_on = -1, nwb_span;
+static volatile int64_t s_wb_grew, s_wb_shrank;   // extent changes logged
 
 // shadow_lock held: how many bytes of [addr, addr+size) this write-back compares.
 static uint64_t wb_limit(uint64_t addr, uint64_t size, WbSpan **out) {
@@ -1146,7 +1152,7 @@ static uint64_t wb_limit(uint64_t addr, uint64_t size, WbSpan **out) {
         if (wb_span[i].addr == addr && wb_span[i].size == size) { sp = &wb_span[i]; break; }
     if (!sp) {
         int i = nwb_span < WB_SPANS ? nwb_span++ : (int)(addr >> 12) % WB_SPANS;   // full: replace one
-        wb_span[i] = (WbSpan){addr, size, 0, 0};
+        wb_span[i] = (WbSpan){addr, size, 0, 0, 0, 0};
         sp = &wb_span[i];
     }
     *out = sp;
@@ -1154,6 +1160,22 @@ static uint64_t wb_limit(uint64_t addr, uint64_t size, WbSpan **out) {
     uint64_t margin = sp->hwm / 2 > (256u << 10) ? sp->hwm / 2 : (256u << 10);
     uint64_t lim = (sp->hwm + margin + 4095) & ~4095ull;
     return lim < size ? lim : size;
+}
+
+// shadow_lock held: a whole compare of sp found its last differing byte at last (0: none); lowers hwm (see above).
+static void wb_decay(WbSpan *sp, uint64_t last) {
+    if (wb_decay_on < 0) wb_decay_on = !(getenv("DKB_WB_DECAY") && !strcmp(getenv("DKB_WB_DECAY"), "0"));
+    if (!wb_decay_on) return;
+    if (last > sp->peak) sp->peak = last;
+    if (++sp->fulls % WB_DECAY_FULLS) return;
+    if (sp->peak <= sp->hwm / 2) {
+        if (plat_inc64(&s_wb_shrank) <= 16)
+            rt_log("mem: narrowed write-back of %#llx+%llu KiB: written extent %llu -> %llu KiB after %d whole compares",
+                   (unsigned long long)sp->addr, (unsigned long long)(sp->size >> 10), (unsigned long long)(sp->hwm >> 10),
+                   (unsigned long long)(sp->peak >> 10), WB_DECAY_FULLS);
+        sp->hwm = sp->peak;
+    }
+    sp->peak = 0;
 }
 
 static int shadow_pool(VkCtx *c, PoolRec *r, uint64_t addr, uint64_t size) {
@@ -1361,6 +1383,7 @@ void vk_gpu_written(uint64_t addr, uint64_t size) {
                     rt_log("mem: narrowed write-back of %#llx+%llu KiB: written extent %llu -> %llu KiB", (unsigned long long)addr,
                            (unsigned long long)(size >> 10), (unsigned long long)(was >> 10), (unsigned long long)(last >> 10));
             }
+            if (sp && lim == size) wb_decay(sp, last);
             wrote_back = 1;
             s_wb_cmp += lim;
         }
