@@ -1,24 +1,32 @@
-## v0.2.3: a fix for the AMD crash during combat, a loading screen at boot and faster draws
+## v0.2.4: a direct mouse camera, separate camera speeds, older CPUs, and three AMD fixes to try
 
 # **Don't forget to follow me on X for news about the next releases: https://x.com/Lyriiiie**
 
 
 SPR Recomp: a static recompilation of *Splatoon Raiders* (Switch 2) to a native Windows and Linux executable with a Vulkan renderer. It is an experimental fork of DKB Recomp (itself built on TotK Recomp).
 
-## New in 0.2.3
+## New in 0.2.4
 
 Each entry says whether it is **tested** or **experimental**. Experimental means that the code is in, but the maintainer has no hardware or setup to confirm it: please report whether it works for you.
 
-- **AMD: the crash during combat is fixed** (issue #39) - **tested** on Linux by two players, on an RX 9060 XT and an RX 7800 XT (Mesa RADV): the mission that crashed every time (the treasure mission with Big Man, in the second stage) now plays through. Some shaders asked a texture for a size it does not have, and the translator wrote that as invalid shader code. NVIDIA ignored it; AMD's Linux driver crashed while it built the shader. The fix is in the shader code itself, so it applies on Windows and Linux and on every GPU. Whether AMD's Windows driver also crashed on it is not known. The fix is in two places: the translator no longer writes that code (after NX2navi, thanks to weluvjr, DieMitchell and tangerineturtle1), and the game also repairs shaders already in your shader cache (thanks to azlekayn). It does not fix the AMD crash in level 3 (issue #28), which is a different problem.
-- **A loading screen at boot** - **tested** on Linux with an AMD GPU and on Windows with an RTX 3050. The first launch after an update translates the shaders and builds the pipelines before the game starts; the window used to stay black meanwhile, so it looked hung. It now shows the progress with an estimate of the time left. Thanks to azlekayn.
-- **Draws find their pipeline faster** - **tested** on Linux with an AMD GPU and on Windows with an RTX 3050: a cache of the recent pipeline states cuts the CPU time spent per draw. Thanks to azlekayn.
-- **Linux: a crash inside the GPU driver is logged** with the shader the driver was building, and that shader is written to the `logs` folder as a `.spv` file you can attach to an issue (it holds no game images). On Windows, a crash inside the driver is not captured yet. Thanks to azlekayn.
+- **Direct mouse camera** (issue #47) - **tested** by its author on Windows with update 65536. The mouse now turns the player camera directly, up and down included, instead of acting as a right stick. F1 > Controls has the mouse sensitivity and a new *Invert mouse Y* row. The setup checks that the camera code of your game update is the one it knows; if not, it warns and keeps the old mouse behaviour. Simultaneous mouse and gyro, other game updates and Linux are not tested yet. Thanks to abriooo.
+- **Separate horizontal and vertical camera speed** (issue #50) - **experimental**: built and started on Windows, not yet tried with a controller in play. F1 > Controls has *Camera horizontal sensitivity* and *Camera vertical sensitivity* (10 to 300 %, 100 % is the game's own speed). They scale the right stick and the mouse camera, and apply at once. Thanks to dregomz for the request.
+- **Processors without AVX2** (issue #51) - **experimental**. A CPU with SSE4.2 but no AVX2 (Intel before Haswell, older AMD) no longer stops the setup: it warns and builds the game for that CPU. The game gives the same results there, but runs slower. Checked with the lifter's tests built for such a CPU (no failure); not played on one. Thanks to Makein for the report.
+- **AMD on Windows: three fixes for the horizontal streaks and washed-out sky and water** (issues #14, #29, #49) - **experimental**, on by default on AMD. None of them has been tried on an AMD GPU yet, and the cause of the streaks is still not known, so they may not fix it: please report how it looks now.
+  - A draw that reads a picture it also writes reads a copy taken just before it, as on the Switch. This stopped thin flickering lines on AMD in XC2 Recomp. `TOTK_FEEDBACK_SNAP=0` turns it off.
+  - Shaders that read one number of a group of four at a computed position read the whole group, a known AMD Windows driver problem (from NX2navi and Ryujinx). `TOTK_VEC_INDEX_FIX=0` turns it off.
+  - A discarded pixel keeps running without output where the shader still needs it, as on the Switch (from TotK Recomp, where it fixed a light fringe on AMD). `TOTK_DEMOTE=0` turns it off.
 
-**The first launch after the update translates the shaders again.** It takes a few minutes, once; the new loading screen shows it.
+  If the streaks are still there, please also try `TOTK_FEEDBACK=restart`, set the same way as the variables in *Reporting a bug*, and say whether it changes anything.
+- **Faster frames after a level loads** (issue #46) - **experimental**, measured by its reporters on Linux (RX 9060 XT, RADV): after a scene change, the game could keep copying 53 MB of GPU results back every frame, 35 instead of 55 fps. It now stops once that memory is no longer written. Thanks to the ForFans team (weluvjr) for the analysis.
+- **Linux: RecompLauncher can install and start the AppImage** - **experimental**. Thanks to Xarishark.
+- **`usnap_host = 1`** in `dkb.ini` (or `TOTK_USNAP_HOST=1`) keeps a small per-frame copy in system memory instead of the GPU's, for GPUs without resizable BAR or behind Thunderbolt (an eGPU). Off by default, **experimental**: no gain has been measured on this game yet. Thanks to meas1-hue.
 
-**Not fixed yet:** the AMD crash in level 3 (issue #28) and the horizontal streaks and washed-out sky and water on AMD (issues #14 and #29). The causes are not known. If you have an AMD GPU, a frame dump helps most: start the game with `TOTK_DUMP=key` set the same way as the variables in *Reporting a bug*, press F9 while the glitch is on screen, and attach `passes.txt` from the `dump` folder. **Do not attach the PNG files or any other dump file**: they can hold game images.
+**The first launch after the update translates the shaders again.** It takes a few minutes, once; the loading screen shows it. The setup also recompiles the game, since the mouse camera changes the generated code.
 
-Everything from 0.2.2 (the gyro through Steam, the 5120x2160 ultrawide shape, the shader fixes from DKB Recomp) is in this release too.
+**Not fixed yet:** the AMD crash in level 3 (issue #28), the Switch 2 Pro Controller over Bluetooth (issue #45) and the flickering foliage on Intel Arc (issue #37).
+
+Everything from 0.2.3 (the fix for the AMD crash during combat, the loading screen at boot, faster draws) is in this release too.
 
 ## Downloads
 
@@ -43,6 +51,7 @@ Both hold the same setup, which builds the game on your machine; neither holds g
 ## Requirements
 
 - A GPU with Vulkan 1.3 and a recent driver; tested on NVIDIA only. **AMD support is experimental**: no AMD GPU has been tested by the maintainer, every AMD fix so far is experimental, and reports from AMD owners, working or not, are welcome.
+- An x86-64 CPU with AVX2; one with SSE4.2 only works too, more slowly (new in 0.2.4).
 - 16 GB of RAM plus a large page file (the process commits about 11 GB), 32 GB is comfortable.
 - About 6 GB free for the build, besides the dump, plus 13 GB for the RomFS when the install folder is on another disk than the dump.
 
