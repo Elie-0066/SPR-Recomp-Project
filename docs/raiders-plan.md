@@ -103,6 +103,17 @@ Each one cost a session; they are listed so the next one does not repeat the sea
   views on top of `CUBE_COMPATIBLE`, the mipmapped cube-compatible BC shape AMD's Windows driver samples wrongly past
   level 0. `vk_texture.c` `create_tex` gives cube-compatible BC images no block views on AMD
   (`TOTK_CUBE_BLOCK_VIEWS`). Not yet confirmed on an AMD GPU.
+- **AMD's Windows driver: shader workarounds from other recomps (issues #2, #14, #29, #49).** The reports from RX 580
+  to RX 9070 XT and the 890M share one picture: sky and water washed out, horizontal streaks and missing rows, the HUD
+  and the characters correct; RADV players (#39, #46) report none of it, and Eglantine shows the same streaks on AMD
+  (Eglantine-Community/Eglantine#642). Two final SPIR-V rewrites now run on AMD's own driver (`gfx_spirv.c`
+  `gfx_spirv_final`), so they also reach the shaders the cache already holds:
+  `spirv_vec_index.c` (NX2navi, Ryujinx's HasVectorIndexingBug) loads a uniform vector whose component index is
+  computed (the translator's `c[n][i >> 2][i & 3]`) whole and selects the component, and `spirv_demote.c` (TotK
+  Recomp #164) keeps a discarded fragment running as a helper where a derivative follows. Checked with `spirv-val`
+  on the shader cache (300 and 34 rewritten modules, no error); not yet confirmed on an AMD GPU.
+  `TOTK_VEC_INDEX_FIX` and `TOTK_DEMOTE` (0, 1) override them. If the streaks stay, `TOTK_FEEDBACK=restart` (the
+  colour targets the game samples in their own draw, which Eglantine copies) is the next thing to try.
 - **Bananza's light-quad skip does not apply** (`light_quad_fault_skip`): those quads are this game's lighting.
 - **Frame dumps.** `TOTK_DUMP=key` and F9 dump a frame; `TOTK_DUMP_PAIR=1` the next one too; `TOTK_DUMP_MIN_DRAWS=N` copies images only of passes with N draws or more (a full frame has 350 passes and the PNGs take minutes otherwise); `TOTK_DUMP_UBO=1` prints 32 uniform vectors per stage; `TOTK_DUMP_BUF=cs5` follows the buffer bound as compute SSBO slot 5. `TOTK_DUMP=probe` starts a dump by itself when the 78-layer reflection arrays are baked. The `hang:` lines the host writes after 10 s without a present name every guest thread, with its native stack.
 - **The 880x880 passes are the hub's ink.** FS `3f6af34afb0c405a` (VS `245a619125222d33`) is drawn about 285 times per frame into 880x880 targets in the character creator and the hub; in the levels the same pair draws into targets of other sizes, 90-170 times per frame. `vk_exec_draw.c` `raiders_skip_880` used to skip it at 880x880, when it held the character creator at 18-19 fps, and the hub's ground then took no ink. After the later fixes drawing it costs no measurable frame rate, so it is drawn by default; `TOTK_RAIDERS_SKIP_880=1` skips it again.

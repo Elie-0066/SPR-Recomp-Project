@@ -13,10 +13,13 @@
 #include "gfx_spirv.h"
 #include "host.h"
 #include "platform/platform.h"
+#include "spirv_demote.h"
 #include "spirv_hdr_shoulder.h"
 #include "spirv_nan_guard.h"
 #include "spirv_rewrite.h"
 #include "spirv_screen_uv.h"
+#include "spirv_vec_index.h"
+#include "vk.h"
 
 // DKB_DUMP_SPV=1 (debug only, for #75): the exact words handed to vkCreateShaderModule, after every rewrite, saved as
 // <log folder>/spv/<vs|fs|gs|cs>-<NVN 2 stage origin>-<FNV-1a 64 of the bytes>.spv, so a SPIR-V hash from a driver
@@ -177,6 +180,45 @@ uint32_t *gfx_spirv_final(const GfxShader *src, const uint32_t *w, uint64_t word
                (unsigned long long)gfx_shader_spirv_fnv(src), (unsigned long long)gfx_shader_origin(src), qx);
         free(fixed);
         fixed = query_fixed, w = query_fixed, words = qx_n;
+    }
+    // TOTK_VEC_INDEX_FIX (spirv_vec_index.c): uniform vector components at computed indices are loaded whole and
+    // selected. auto (default): on AMD's own drivers, whose reads through such a chain can return the wrong component
+    // (Ryujinx's HasVectorIndexingBug); 1 on every GPU, 0 off.
+    static int vx_on = -1;
+    if (vx_on < 0) {
+        const char *e = cfg_get("TOTK_VEC_INDEX_FIX");
+        vx_on = e && *e && strcmp(e, "auto") ? strcmp(e, "0") != 0 : vk_caps.amd_prop;
+        if (vx_on) rt_log("vk: uniform vector components at computed indices are read whole and selected "
+                          "(TOTK_VEC_INDEX_FIX=0 turns it off)");
+    }
+    if (vx_on) {
+        unsigned nvx = 0;
+        uint64_t vx_n = 0;
+        uint32_t *vx = spirv_vec_index(w, words, &vx_n, &nvx);
+        if (vx) {
+            static volatile int32_t vx_logged;
+            if (plat_inc32(&vx_logged) <= 8)
+                rt_log("vk: shader %016llx (origin %016llx): %u uniform component read(s) at computed indices now select "
+                       "the component", (unsigned long long)(src ? gfx_shader_spirv_fnv(src) : 0),
+                       (unsigned long long)(src ? gfx_shader_origin(src) : 0), nvx);
+            free(fixed);
+            fixed = vx, w = vx, words = vx_n;
+        }
+    }
+    // TOTK_DEMOTE (spirv_demote.c): a discard that a derivative follows keeps the fragment running as a helper, as on
+    // Maxwell. On by default on AMD's own drivers, which leave the quad's later derivatives undefined after OpKill (TotK
+    // Recomp #164: a light blocky fringe round objects against clouds and fog); 1 or 0 overrides on any driver that
+    // enables shaderDemoteToHelperInvocation; without it the module keeps OpKill, since the capability would be invalid.
+    static int demote_on = -1;
+    if (demote_on < 0) {
+        demote_on = vk_caps.demote && rt_knob("DEMOTE", vk_caps.amd && !vk_caps.radv ? "1" : "0");
+        rt_log("vk: discard as demote: %s, for discards a derivative follows (shaderDemoteToHelperInvocation %d, "
+               "TOTK_DEMOTE)", demote_on ? "on" : "off", vk_caps.demote);
+    }
+    if (demote_on) {
+        uint64_t dm_n = 0;
+        uint32_t *dm = spirv_demote(w, words, &dm_n);
+        if (dm) free(fixed), fixed = dm, w = dm, words = dm_n;
     }
     uint32_t *suv = NULL;
     if (screen_uv_stage(src)) {
