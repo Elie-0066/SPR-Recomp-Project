@@ -80,3 +80,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" dist/SPR-Setup-* --repo "$GITHUB_REPOSITORY" --latest --title "SPR Recomp $GITHUB_REF_NAME" --notes-file .github/release-notes.md --generate-notes
+
+  discord:
+    # A release created with github.token starts no "release: published" workflow, so the post is called from here.
+    needs: publish
+    uses: ./.github/workflows/discord-release.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      DISCORD_RELEASE_WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}

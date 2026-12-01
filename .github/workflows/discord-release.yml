@@ -1,0 +1,66 @@
+name: Discord release post
+
+# Posts a published GitHub release to a Discord channel through a webhook: an embed with the title, the link and the
+# start of the notes (an embed description holds at most 4096 characters), plus the whole notes attached as a .md
+# file. The webhook URL is the repository secret DISCORD_RELEASE_WEBHOOK; without it the job does nothing.
+#
+# spr-release.yml calls this workflow after it publishes a release, because a release created with the workflow's own
+# GITHUB_TOKEN does not start other workflows on its "release: published" event. That event still covers a release
+# published by hand on GitHub, and a manual run posts (or posts again) the release of a given tag.
+
+on:
+  release:
+    types: [published]
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+    secrets:
+      DISCORD_RELEASE_WEBHOOK:
+        required: false
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag of the release to post, e.g. v0.2.5"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  post:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Post the release to Discord
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          if [ -z "$WEBHOOK" ]; then
+            echo "DISCORD_RELEASE_WEBHOOK is not set; nothing posted."
+            exit 0
+          fi
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json name,url,body,publishedAt > release.json
+          notes="SPR-Recomp-$TAG-patch-notes.md"
+          jq -r '.body' release.json > "$notes"
+          # The embed shows the start of the notes, cut at a line end; the attached file has all of them.
+          jq --arg file "$notes" '
+            (.body | if length > 3800 then (.[0:3800] | sub("\n[^\n]*$"; "")) + "\n\n*…the full notes are in the attached file.*" else . end) as $desc
+            | {
+                content: ("**" + .name + "** is out: " + .url),
+                embeds: [{
+                  title: .name,
+                  url: .url,
+                  description: $desc,
+                  color: 15418782,
+                  timestamp: .publishedAt
+                }],
+                attachments: [{ id: 0, filename: $file }]
+              }' release.json > payload.json
+          curl --fail-with-body -sS \
+            -F "payload_json=<payload.json;type=application/json" \
+            -F "files[0]=@$notes;type=text/markdown" \
+            "$WEBHOOK"
