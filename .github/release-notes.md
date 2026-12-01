@@ -2,6 +2,8 @@
 
 # **Don't forget to follow me on X for news about the next releases: https://x.com/Lyriiiie**
 
+# **Join the Discord for help, bug reports and release announcements: https://discord.gg/6XtgJrQ3RR**
+
 
 SPR Recomp: a static recompilation of *Splatoon Raiders* (Switch 2) to a native Windows and Linux executable with a Vulkan renderer. It is an experimental fork of DKB Recomp (itself built on TotK Recomp).
 
