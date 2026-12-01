@@ -1,32 +1,21 @@
-## v0.2.4: a direct mouse camera, separate camera speeds, older CPUs, and three AMD fixes to try
+## v0.2.5: the game writes its log again when RecompLauncher starts it
 
 # **Don't forget to follow me on X for news about the next releases: https://x.com/Lyriiiie**
 
 
 SPR Recomp: a static recompilation of *Splatoon Raiders* (Switch 2) to a native Windows and Linux executable with a Vulkan renderer. It is an experimental fork of DKB Recomp (itself built on TotK Recomp).
 
-## New in 0.2.4
+## New in 0.2.5
 
 Each entry says whether it is **tested** or **experimental**. Experimental means that the code is in, but the maintainer has no hardware or setup to confirm it: please report whether it works for you.
 
-- **Direct mouse camera** (issue #47) - **tested** by its author on Windows with update 65536. The mouse now turns the player camera directly, up and down included, instead of acting as a right stick. F1 > Controls has the mouse sensitivity and a new *Invert mouse Y* row. The setup checks that the camera code of your game update is the one it knows; if not, it warns and keeps the old mouse behaviour. Simultaneous mouse and gyro, other game updates and Linux are not tested yet. Thanks to abriooo.
-- **Separate horizontal and vertical camera speed** (issue #50) - **experimental**: built and started on Windows, not yet tried with a controller in play. F1 > Controls has *Camera horizontal sensitivity* and *Camera vertical sensitivity* (10 to 300 %, 100 % is the game's own speed). They scale the right stick and the mouse camera, and apply at once. Thanks to dregomz for the request.
-- **Processors without AVX2** (issue #51) - **experimental**. A CPU with SSE4.2 but no AVX2 (Intel before Haswell, older AMD) no longer stops the setup: it warns and builds the game for that CPU. The game gives the same results there, but runs slower. Checked with the lifter's tests built for such a CPU (no failure); not played on one. Thanks to Makein for the report.
-- **AMD on Windows: three fixes for the horizontal streaks and washed-out sky and water** (issues #14, #29, #49) - **experimental**, on by default on AMD. None of them has been tried on an AMD GPU yet, and the cause of the streaks is still not known, so they may not fix it: please report how it looks now.
-  - A draw that reads a picture it also writes reads a copy taken just before it, as on the Switch. This stopped thin flickering lines on AMD in XC2 Recomp. `TOTK_FEEDBACK_SNAP=0` turns it off.
-  - Shaders that read one number of a group of four at a computed position read the whole group, a known AMD Windows driver problem (from NX2navi and Ryujinx). `TOTK_VEC_INDEX_FIX=0` turns it off.
-  - A discarded pixel keeps running without output where the shader still needs it, as on the Switch (from TotK Recomp, where it fixed a light fringe on AMD). `TOTK_DEMOTE=0` turns it off.
+- **The log is written when the game is started with `--boot`** (issue #49) - **tested** on Windows with `spr-recomp.exe --boot`, with and without its output redirected to a file. RecompLauncher and the steps of *Reporting a bug* start the game with `--boot`, and that run wrote no `logs/dkb.log`, so the AMD players of #49 had no log to attach. The log is now always in the `logs` folder next to the game. If you installed with **RecompLauncher**, it is in `game\logs\dkb.log` inside the launcher's install folder. Starting through RecompLauncher itself has not been tried yet.
 
-  If the streaks are still there, please also try `TOTK_FEEDBACK=restart`, set the same way as the variables in *Reporting a bug*, and say whether it changes anything.
-- **Faster frames after a level loads** (issue #46) - **experimental**, measured by its reporters on Linux (RX 9060 XT, RADV): after a scene change, the game could keep copying 53 MB of GPU results back every frame, 35 instead of 55 fps. It now stops once that memory is no longer written. Thanks to the ForFans team (weluvjr) for the analysis.
-- **Linux: RecompLauncher can install and start the AppImage** - **experimental**. Thanks to Xarishark.
-- **`usnap_host = 1`** in `dkb.ini` (or `TOTK_USNAP_HOST=1`) keeps a small per-frame copy in system memory instead of the GPU's, for GPUs without resizable BAR or behind Thunderbolt (an eGPU). Off by default, **experimental**: no gain has been measured on this game yet. Thanks to meas1-hue.
+**AMD owners with the white flashes or streaks (issues #14, #29, #49):** a log is what is needed now. Please follow *AMD: a log for a crash or a graphics glitch* below and attach `logs/dkb.log` with a screenshot. It also helps to say whether the glitch changes with `TOTK_FEEDBACK_SNAP=0`, `TOTK_VEC_INDEX_FIX=0` or `TOTK_DEMOTE=0` (one at a time), set the same way as the variables in *Reporting a bug*.
 
-**The first launch after the update translates the shaders again.** It takes a few minutes, once; the loading screen shows it. The setup also recompiles the game, since the mouse camera changes the generated code.
+**Not fixed yet:** the white flashes and streaks on AMD (issues #14, #29, #49), the AMD crash in level 3 (issue #28), the Switch 2 Pro Controller over Bluetooth (issue #45) and the flickering foliage on Intel Arc (issue #37).
 
-**Not fixed yet:** the AMD crash in level 3 (issue #28), the Switch 2 Pro Controller over Bluetooth (issue #45) and the flickering foliage on Intel Arc (issue #37).
-
-Everything from 0.2.3 (the fix for the AMD crash during combat, the loading screen at boot, faster draws) is in this release too.
+Everything from 0.2.4 (the direct mouse camera, separate camera speeds, CPUs without AVX2, three AMD fixes to try, faster frames after a level loads) is in this release too.
 
 ## Downloads
 
@@ -61,7 +50,7 @@ On Linux the build needs the same RAM and disk space, and a Vulkan 1.3 driver (M
 
 Open an issue on https://github.com/Elie-0066/SPR-Recomp-Project/issues with the log, your GPU and driver, your system (Windows version, or Linux distribution and kernel), the SPR Recomp version and what you did before it failed. **Never share generated files, keys, builds or game files.**
 
-The log is `logs/dkb.log` in the install folder, next to `spr-recomp.exe` (Windows) or `spr-recomp` (Linux); the four runs before it are `dkb.1.log` to `dkb.4.log`. The setup's own log is in its work folder, shown at the end of the setup window.
+The log is `logs/dkb.log` in the install folder, next to `spr-recomp.exe` (Windows) or `spr-recomp` (Linux); the four runs before it are `dkb.1.log` to `dkb.4.log`. With RecompLauncher, the install folder is the `game` folder inside the launcher's install folder. The setup's own log is in its work folder, shown at the end of the setup window.
 
 **A more detailed log.** For a slowdown, stutter or low frame rate, start the game with the performance trace on. It adds a line every 60 frames with the frame time, what held the frame back and the GPU time:
 
