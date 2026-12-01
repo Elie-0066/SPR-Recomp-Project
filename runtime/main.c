@@ -38,10 +38,10 @@
 // ---- logging, tracing, hashing
 unsigned rt_trace;
 
-// Log file. A game run whose stderr is not a file already (started from Explorer, a shortcut or a console) also
-// writes its log to logs\totk.log next to totk.exe, so a player has one to attach to a report; run_game.py and
-// `2> file` keep their own file. Each start moves the earlier logs to totk.1.log .. totk.4.log. A file stops at 64 MiB
-// (TOTK_TRACE can write that much). Lines from before log_open wait in a static buffer: mem_init runs first so that
+// Log file. A game run (started from Explorer, a shortcut, a console or a launcher that captures stderr) also
+// writes its log to logs\totk.log next to totk.exe, so a player has one to attach to a report; a stderr that already
+// goes to one of those files is the exception (log_open). Each start moves the earlier logs to totk.1.log ..
+// totk.4.log. A file stops at 64 MiB (TOTK_TRACE can write that much). Lines from before log_open wait in a static buffer: mem_init runs first so that
 // nothing else lands in the guest address space, and an earlier open would put the CRT's heap there.
 #define LOG_KEEP 5
 #define LOG_CAP (64ull << 20)
@@ -99,20 +99,43 @@ const char *rt_log_path(void) {
     return __atomic_load_n(&g_log_state, __ATOMIC_ACQUIRE) == LOG_FILE ? g_log_path : NULL;
 }
 
+// 1 when two paths name the same file as text: case and the separator ('/' or '\') ignored, as on Windows.
+static int log_same_path(const char *a, const char *b) {
+    for (;; a++, b++) {
+        char x = *a == '\\' ? '/' : *a, y = *b == '\\' ? '/' : *b;
+        if (x >= 'A' && x <= 'Z') x += 32;
+        if (y >= 'A' && y <= 'Z') y += 32;
+        if (x != y) return 0;
+        if (!x) return 1;
+    }
+}
+
 // Opens the log file for a game run (game = 1) and writes the buffered lines to it; anything else drops them. Runs on
-// the main thread before the boot starts other threads.
+// the main thread before the boot starts other threads. A run whose stderr already goes to a file writes the log file
+// too: a launcher such as RecompLauncher can capture stderr into a file of its own, and the players of #49 then found
+// no logs\dkb.log to attach. The one exception is a stderr file that is one of the log files themselves (run_game.py
+// --log pointed at it), which the rotation below would move away and the appends would write twice.
 static void log_open(int game) {
     char dir[PLAT_PATH_MAX * 3], from[PLAT_PATH_MAX * 3 + 16], to[PLAT_PATH_MAX * 3 + 16];
+    char err[PLAT_PATH_MAX * 3];
     char *cut = NULL;
-    if (game && !plat_stderr_path(dir, sizeof dir) && plat_exe_path(dir, sizeof dir)) {
+    if (game && plat_exe_path(dir, sizeof dir)) {
         cut = plat_last_sep(dir);
         char *f = strrchr(dir, '/');
         if (f > cut) cut = f;
     }
+    const char *base = rt_game_version ? "totk" : "dkb";   // Bananza logs to dkb.log, TotK to totk.log
     if (cut && (size_t)(cut - dir) + sizeof "/logs" <= sizeof dir) {
         strcpy(cut, "/logs");
+        if (plat_stderr_path(err, sizeof err))
+            for (int i = 0; i < LOG_KEEP && cut; i++) {
+                if (i) snprintf(from, sizeof from, "%s/%s.%d.log", dir, base, i);
+                else snprintf(from, sizeof from, "%s/%s.log", dir, base);
+                if (log_same_path(err, from)) cut = NULL;
+            }
+    }
+    if (cut) {
         plat_file_mkdir_p(dir);
-        const char *base = rt_game_version ? "totk" : "dkb";   // Bananza logs to dkb.log, TotK to totk.log
         for (int i = LOG_KEEP - 1; i > 0; i--) {   // totk.3.log -> totk.4.log, ..., totk.log -> totk.1.log
             if (i > 1) snprintf(from, sizeof from, "%s/%s.%d.log", dir, base, i - 1);
             else snprintf(from, sizeof from, "%s/%s.log", dir, base);
@@ -582,7 +605,9 @@ int main(int argc, char **argv) {
     }
     if (cfg.shot && !cfg.seconds) return usage(argv[0]);
     if (cfg.seconds && mode) return usage(argv[0]);
-    log_open(!mode);
+    // --boot is a game run too: RecompLauncher (recomplauncher.json) and the bug-report steps of the release notes start
+    // the game with it, and the players of #49 found no logs\dkb.log to attach.
+    log_open(!mode || !strcmp(mode, "--boot"));
     if (!mode) {
         cfg.boot = cfg.seconds > 0;   // --seconds starts the game like --boot, with its checkpoints
         rt_boot();

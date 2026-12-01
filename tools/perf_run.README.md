@@ -77,10 +77,10 @@ Summarise any bundle again: `.venv\Scripts\python.exe -I tools\perf_evidence.py 
 
 ## Log location
 
-`runtime/main.c` `log_open` writes `logs\dkb.log` next to the exe only when stderr is not a file (its comment:
-a run whose stderr is not a file "also writes its log" next to the exe; `2> file` keeps its own file). So a run with stderr redirected to a file keeps its log in that file, as designed. An earlier note called
-this a bug; that was wrong. The harness does not redirect stderr, and it runs a copy of the exe folder, so the log is
-at `<bundle>\bin\logs\dkb.log`. The log text is also available from the stderr file in older bundles.
+`runtime/main.c` `log_open` writes `logs\dkb.log` next to the exe in every game run, also when stderr goes to a file
+(a launcher can capture it, #49), except when that file is one of the `logs\dkb*.log` files themselves. The harness
+does not redirect stderr, and it runs a copy of the exe folder, so the log is at `<bundle>\bin\logs\dkb.log`. The log
+text is also available from the stderr file in older bundles.
 
 ## Verdicts (the project's performance acceptance thresholds, numbered 10 to 14)
 
