@@ -6,6 +6,9 @@
 
 ## Join the Discord for help, bug reports and release announcements: https://discord.gg/6XtgJrQ3RR
 
+## I will also mention that it's better to report issues on GitHub than on Recomp launcher
+
+
 An unofficial static recompilation of *Splatoon Raiders* (Nintendo Switch 2) into a native Windows x86-64 executable
 with a Vulkan renderer. It is a **fork of [DKB Recomp](https://github.com/Lucas-blip-png/dkb-pc-recomp)**, retargeted
 from *Donkey Kong Bananza*; DKB Recomp is itself built on [TotK Recomp](https://github.com/valentderah/totk-pc-recomp).
