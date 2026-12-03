@@ -1,4 +1,4 @@
-## v0.2.5: the game writes its log again when RecompLauncher starts it
+## v0.2.6: the right GPU at every start, a gyro that stays level, HDR only when Windows has it on
 
 # **Don't forget to follow me on X for news about the next releases: https://x.com/Lyriiiie**
 
@@ -7,17 +7,44 @@
 
 SPR Recomp: a static recompilation of *Splatoon Raiders* (Switch 2) to a native Windows and Linux executable with a Vulkan renderer. It is an experimental fork of DKB Recomp (itself built on TotK Recomp).
 
-## New in 0.2.5
+## New in 0.2.6
 
 Each entry says whether it is **tested** or **experimental**. Experimental means that the code is in, but the maintainer has no hardware or setup to confirm it: please report whether it works for you.
 
-- **The log is written when the game is started with `--boot`** (issue #49) - **tested** on Windows with `spr-recomp.exe --boot`, with and without its output redirected to a file. RecompLauncher and the steps of *Reporting a bug* start the game with `--boot`, and that run wrote no `logs/dkb.log`, so the AMD players of #49 had no log to attach. The log is now always in the `logs` folder next to the game. If you installed with **RecompLauncher**, it is in `game\logs\dkb.log` inside the launcher's install folder. Starting through RecompLauncher itself has not been tried yet.
+- **The GPU picked in the F1 menu is kept at the next start** - **tested** on a single-GPU PC. Windows does not always list the GPUs in the same order, so the saved number could point at the other card, and some players had to restart several times to get theirs. The menu now saves the GPU's name (`gpu_name` in the `[display]` section of the settings file); a GPU that is no longer there falls back to the automatic choice instead of stopping.
+- **The gyro no longer drifts upwards over time** - **tested** with synthetic sensor data. A controller's gyro reads a small turn even when it lies still, and that error added up until the camera could not be brought back level. Like the Switch, the game now learns that error while the controller rests (about a second on a table) and removes it.
+- **The game starts when its install folder was moved** (issue #53) - **experimental**. The game looked for its RomFS only at the path recorded when it was built; a `romfs` folder next to `spr-recomp.exe` is now used when that path is gone, and the error names the folder it looked for.
+- **HDR is used only when Windows' "Use HDR" is on** (issue #57) - **experimental**. NVIDIA's driver let the game switch the display to HDR by itself on Windows 10, which made borderless behave like exclusive full screen and left the desktop's colours wrong after closing. With "Use HDR" off the game now stays in SDR.
+- **Draws that read their own picture keep working past eight of them in a frame** - **experimental**: the copies of those pictures are reused instead of running out.
+- **The frame dump (`TOTK_DUMP`) shows which images share the same memory**, to find the cause of the AMD white flashes and streaks (see below).
 
-**AMD owners with the white flashes or streaks (issues #14, #29, #49):** a log is what is needed now. Please follow *AMD: a log for a crash or a graphics glitch* below and attach `logs/dkb.log` with a screenshot. It also helps to say whether the glitch changes with `TOTK_FEEDBACK_SNAP=0`, `TOTK_VEC_INDEX_FIX=0` or `TOTK_DEMOTE=0` (one at a time), set the same way as the variables in *Reporting a bug*.
+**Not fixed yet:** the white flashes and streaks on AMD (issues #14, #29, #49), the AMD crashes (issues #28, #55, #56), the Switch 2 Pro Controller over Bluetooth (issue #45) and the flickering foliage on Intel Arc (issue #37).
 
-**Not fixed yet:** the white flashes and streaks on AMD (issues #14, #29, #49), the AMD crash in level 3 (issue #28), the Switch 2 Pro Controller over Bluetooth (issue #45) and the flickering foliage on Intel Arc (issue #37).
+## AMD owners: how to report the white flashes, streaks and crashes
 
-Everything from 0.2.4 (the direct mouse camera, separate camera speeds, CPUs without AVX2, three AMD fixes to try, faster frames after a level loads) is in this release too.
+The maintainer has no AMD GPU, so your reports are the only way to fix these. A report with only a screenshot or "same here" cannot be used. Please put all of this in **one comment** on issue #49 (graphics) or open a new issue (crash):
+
+1. **Your hardware**: GPU model, driver version (Adrenalin on Windows, Mesa on Linux), Windows version or Linux distribution, and the SPR Recomp version. Update the driver first if it is older than a few months.
+2. **A log made with the AMD options.** Start the game from the install folder (with RecompLauncher: the `game` folder inside the launcher's install folder):
+   - Windows (Command Prompt): `set TOTK_CRUMB_BIND=1` then `set TOTK_TRACE=perf` then `spr-recomp.exe --boot`
+   - Windows (PowerShell): `$env:TOTK_CRUMB_BIND="1"; $env:TOTK_TRACE="perf"; .\spr-recomp.exe --boot`
+   - Linux: `TOTK_CRUMB_BIND=1 TOTK_TRACE=perf ./spr-recomp --boot`
+
+   Play until the glitch or the crash, close the game, and attach `logs/dkb.log` (drag the file into the comment; do not paste it).
+3. **A screenshot** of the glitch, and where it shows (title, hub, which zone).
+4. **Which of these change the glitch.** Start the game the same way, adding **one** of these at a time, and say for each whether the glitch is the same, gone, or different (a screenshot if different):
+   - `TOTK_NAN_GUARD=mark` (the broken pixels turn magenta if they come from invalid numbers: a screenshot of that is very useful)
+   - `TOTK_FMZ=all`
+   - `TOTK_FEEDBACK_SNAP=0`
+   - `TOTK_VEC_INDEX_FIX=0`
+   - `TOTK_DEMOTE=0`
+
+   For example in PowerShell: `$env:TOTK_NAN_GUARD="mark"; .\spr-recomp.exe --boot`. Close the window or the terminal between two tries so a setting does not stay on.
+5. **If you can, a frame dump** of a frame with the glitch on screen. The game counts about 60 frames a second from its start, so for a glitch that shows 2 minutes after starting use `TOTK_DUMP=7200` (Command Prompt: `set TOTK_DUMP=7200`; PowerShell: `$env:TOTK_DUMP="7200"`). The game writes a `dump` folder next to `spr-recomp.exe` when it reaches that frame (it pauses a moment). Zip the whole `dump` folder and attach it, or a link to it if it is too big for GitHub.
+
+Never attach game files, keys, your dump or anything from the setup's build folder: the log, screenshots and the `dump` folder are all that is needed.
+
+Everything from 0.2.5 (the log written when RecompLauncher starts the game) is in this release too.
 
 ## Downloads
 
