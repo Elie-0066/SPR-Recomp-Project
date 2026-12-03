@@ -1645,19 +1645,47 @@ static int geometry_feedback_safe(VkExec *ex, const GfxShader *vs, const GfxShad
 // 753eb4c77913cb706ffffb7bf6e9b8b8071bca6e and 68bf4f4d1df3290bdd79c8a9669dc0ea6e6ae9d6), MIT License, Copyright (c)
 // 2026 Valiantsin Dzerakh. TOTK_FEEDBACK_SNAP: 1 by default on every GPU but NVIDIA's, whose reads do not show a
 // draw's own writes (XC2's probe), 0 off.
-#define SNAP_IMAGES 8
-static struct { VkImage image; VmaAllocation alloc; VkFormat format; uint32_t w, h, slot; } snap_imgs[SNAP_IMAGES];
+// The copies are kept per format, size and target slot. The game changes its 3D resolution with the load (1920x1080,
+// 1536x864, 1280x720, 1024x576, ... in one session), so every size it passes through takes a copy of its own: a fixed
+// set of 8 was full within minutes in the AMD logs of #29 and #49 (RX 580, RX 5700 XT), and from then on every other
+// target, the ink map among them, was read while its own draw wrote it, which is the streaking those reports show. When
+// the set is full, the copy used least recently goes (deferred to the end of the submissions that may still read it)
+// and makes room, so a draw that samples its own target always reads a copy.
+#define SNAP_IMAGES 16
+static struct { VkImage image; VmaAllocation alloc; VkFormat format; uint32_t w, h, slot; uint64_t used; } snap_imgs[SNAP_IMAGES];
 static int nsn;
+static uint64_t snap_clock;
 
 // The copy for target slot slot: one image per format, size and slot, so that it outlives the targets it copies and
-// two targets of a draw never share one. VK_NULL_HANDLE when there is none. Replay thread.
-static VkImage snap_image(const VkExecTarget *t, uint32_t slot) {
-    static int warned;
+// two targets of a draw never share one. busy holds the copies the same draw already took, which an eviction keeps.
+// VK_NULL_HANDLE when there is none. Replay thread.
+static VkImage snap_image(const VkExecTarget *t, uint32_t slot, const VkImage *busy, int nbusy) {
+    static int warned, evicted;
     const VkTexImage *img = t->img;
     for (int i = 0; i < nsn; i++)
         if (snap_imgs[i].format == img->format && snap_imgs[i].w == img->width && snap_imgs[i].h == img->height &&
-            snap_imgs[i].slot == slot)
+            snap_imgs[i].slot == slot) {
+            snap_imgs[i].used = ++snap_clock;
             return snap_imgs[i].image;
+        }
+    int at = nsn;
+    if (nsn == SNAP_IMAGES) {   // full: the least recently used copy that this draw does not use goes
+        at = -1;
+        for (int i = 0; i < nsn; i++) {
+            int in_use = 0;
+            for (int j = 0; j < nbusy; j++) in_use |= busy[j] == snap_imgs[i].image;
+            if (!in_use && (at < 0 || snap_imgs[i].used < snap_imgs[at].used)) at = i;
+        }
+        if (at >= 0) {
+            if (!evicted++)
+                rt_log("vk: target copies: all %d in use, the least recently used one (%ux%u format %d) makes room",
+                       SNAP_IMAGES, snap_imgs[at].w, snap_imgs[at].h, (int)snap_imgs[at].format);
+            vk_exec_image_gone(snap_imgs[at].image);
+            vk_defer_image(snap_imgs[at].image, snap_imgs[at].alloc);
+            snap_imgs[at] = snap_imgs[--nsn];
+            at = nsn;
+        }
+    }
     VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
                             .format = img->format, .extent = {img->width, img->height, 1}, .mipLevels = 1, .arrayLayers = 1,
                             .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
@@ -1666,7 +1694,7 @@ static VkImage snap_image(const VkExecTarget *t, uint32_t slot) {
     VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
     VkImage image;
     VmaAllocation alloc;
-    if (nsn == SNAP_IMAGES || vmaCreateImage(vk_ctx()->vma, &ci, &ai, &image, &alloc, NULL) != VK_SUCCESS) {
+    if (at < 0 || vmaCreateImage(vk_ctx()->vma, &ci, &ai, &image, &alloc, NULL) != VK_SUCCESS) {
         if (!warned++) rt_log("vk: no copy for a target its own draw samples (%ux%u format %d): the draw reads the target",
                               img->width, img->height, (int)img->format);
         return VK_NULL_HANDLE;
@@ -1681,9 +1709,12 @@ static VkImage snap_image(const VkExecTarget *t, uint32_t slot) {
     vk_upload_end();
     snap_imgs[nsn].image = image, snap_imgs[nsn].alloc = alloc, snap_imgs[nsn].format = img->format;
     snap_imgs[nsn].w = img->width, snap_imgs[nsn].h = img->height, snap_imgs[nsn].slot = slot;
+    snap_imgs[nsn].used = ++snap_clock;
     nsn++;
-    rt_log("vk: a draw samples a target it writes: it reads a copy (%ux%u format %d, target %u)", img->width, img->height,
-           (int)img->format, slot);
+    static int made;
+    if (made++ < 2 * SNAP_IMAGES)   // after evictions start, a size the game comes back to would log again each time
+        rt_log("vk: a draw samples a target it writes: it reads a copy (%ux%u format %d, target %u)", img->width,
+               img->height, (int)img->format, slot);
     return image;
 }
 
@@ -1717,10 +1748,12 @@ static uint32_t feedback_snapshot(VkExec *ex, const GfxShader *fs, uint32_t m) {
     for (uint32_t i = 0; i < ex->pass_ncolor && i < 8; i++)
         if ((m >> i & 1) && ex->color[i].image && snap_fits(&ex->color[i]) && vk_pipeline_target_wmask(&s, (int)i)) c |= 1u << i;
     if (!c) return 0;
-    VkImage copy[8];
+    VkImage copy[8], busy[8];
+    int nbusy = 0;
     for (uint32_t i = 0; i < 8; i++) {
-        copy[i] = c >> i & 1 ? snap_image(&ex->color[i], i) : VK_NULL_HANDLE;
-        if (!copy[i]) c &= ~(1u << i);
+        copy[i] = c >> i & 1 ? snap_image(&ex->color[i], i, busy, nbusy) : VK_NULL_HANDLE;
+        if (copy[i]) busy[nbusy++] = copy[i];
+        else c &= ~(1u << i);
     }
     if (!c) return 0;
     vk_exec_barrier(ex);   // ends the pass; what it drew is visible to the copies, which read the targets in GENERAL

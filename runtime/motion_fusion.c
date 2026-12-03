@@ -10,6 +10,18 @@
 // gyro's bias. The newest MOTION_RING samples are kept; reads are newest first. A restart (StartSixAxisSensor) drops
 // the samples before it: reads return nothing until the next sample, which starts a fresh frame and angle; sampling
 // numbers go on. The feeding thread writes, guest threads read, both under the instance's SRW lock.
+//
+// Gyro bias. A gamepad's gyro reads a small rate at rest (often 0.5 to 2 degrees a second), and everything integrated
+// from it drifts: the angle without end, the yaw of the direction, and so the game's motion aiming, which turns the view
+// slowly away until the recentre button no longer brings it back (a report: "unable to reset vertical upwards tilt
+// after a while"). The Switch removes that bias itself while the controller lies still (nn::hid's gyroscope zero-drift
+// correction, on by default), so the game never sees it. Here too: when the gyro and the accelerometer both hold steady
+// for a second (every axis within 0.02 rad/s of its quarter-second mean, the acceleration within 0.03 G of its mean
+// and of 1 G), the rate it reads is taken as the bias, learnt with a one-second time constant and taken off every
+// sample before anything uses it. Steadiness, not a small rate, marks rest, so a bias larger than any threshold is
+// still found; a hand holding the controller trembles more than that and teaches nothing, and the slow turns of
+// aiming are not still. A bias above 0.2 rad/s (11 degrees a second) is no bias but a turn, and is not learnt. The bias
+// belongs to the controller: motion_bias_reset forgets it when the sensors come from another one.
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,6 +41,8 @@ struct MotionFusion {
     double R[3][3];   // controller -> reference; row i = reference axis i in controller coordinates
     double angle[3];
     int restart;
+    double bias[3], gmean[3], amean[3], still_s;   // gyro bias in rad/s, the means rest is judged by, time held still
+    int means, bias_logged;
 };
 
 MotionFusion *motion_new(void) {
@@ -107,11 +121,51 @@ static void integrate(double R[3][3], const double gyro[3], const double acc[3],
     orthonormalize(R);
 }
 
-void motion_feed(MotionFusion *m, const double acc[3], const double gyro[3], uint64_t now) {
+// Learns the bias while the controller rests (see the top of the file) and writes the rate without it to out.
+static void zero_drift(MotionFusion *m, const double acc[3], const double gyro[3], double dt, double out[3]) {
+    enum { STILL_S = 1 };
+    const double still_rate = 0.02, still_acc = 0.03, max_bias = 0.2;
+    if (!m->means) {
+        memcpy(m->gmean, gyro, sizeof m->gmean);
+        memcpy(m->amean, acc, sizeof m->amean);
+        m->means = 1;
+    }
+    double k = fmin(1, dt / 0.25), an = norm3(acc);
+    int still = fabs(an - 1) < still_acc;
+    for (int i = 0; i < 3; i++) {
+        m->gmean[i] += (gyro[i] - m->gmean[i]) * k;
+        m->amean[i] += (acc[i] - m->amean[i]) * k;
+        still &= fabs(gyro[i] - m->gmean[i]) < still_rate && fabs(acc[i] - m->amean[i]) < still_acc;
+    }
+    still &= norm3(m->gmean) < max_bias;
+    m->still_s = still ? m->still_s + dt : 0;
+    if (m->still_s >= STILL_S) {
+        double b = fmin(1, dt / 1.0);
+        for (int i = 0; i < 3; i++) m->bias[i] += (m->gmean[i] - m->bias[i]) * b;
+        if (!m->bias_logged && m->still_s >= STILL_S + 3) {
+            m->bias_logged = 1;
+            rt_log("motion: gyro bias %.2f %.2f %.2f degrees/s learnt while the controller rested; removed from its "
+                   "samples, as the Switch does", m->bias[0] * 180 / M_PI, m->bias[1] * 180 / M_PI,
+                   m->bias[2] * 180 / M_PI);
+        }
+    }
+    for (int i = 0; i < 3; i++) out[i] = gyro[i] - m->bias[i];
+}
+
+void motion_bias_reset(MotionFusion *m) {
+    plat_mutex_lock(&m->lock);
+    memset(m->bias, 0, sizeof m->bias);
+    m->means = 0, m->still_s = 0, m->bias_logged = 0;
+    plat_mutex_unlock(&m->lock);
+}
+
+void motion_feed(MotionFusion *m, const double acc[3], const double raw_gyro[3], uint64_t now) {
     plat_mutex_lock(&m->lock);
     double dt = m->last_ns && now > m->last_ns ? (double)(now - m->last_ns) / 1e9 : 0.004;
     if (dt > 0.05) dt = 0.004;   // a gap (no controller, sensors were off): no integration across it
     m->last_ns = now;
+    double gyro[3];
+    zero_drift(m, acc, raw_gyro, dt, gyro);
     if (m->restart) {
         align_to(m->R, acc);
         memset(m->angle, 0, sizeof m->angle);

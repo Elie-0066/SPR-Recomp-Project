@@ -181,7 +181,9 @@ static int name_has(const char *s, const char *sub) {
 }
 
 // First discrete GPU with Vulkan 1.3, the required extensions and a graphics+present queue; TOTK_GPU_INDEX (index) or
-// TOTK_GPU_NAME (case-insensitive part of the name) overrides.
+// TOTK_GPU_NAME overrides. The name is the device's whole name (the F1 menu saves it, as the index can name another
+// GPU on the next start) or, when no device has that exact name, a case-insensitive part of it: "NVIDIA GeForce RTX
+// 4060" picks that card and not a "... 4060 Ti" beside it.
 static int pick_device(void) {
     uint32_t n = 0;
     vkEnumeratePhysicalDevices(g_vk.instance, &n, NULL);
@@ -191,15 +193,22 @@ static int pick_device(void) {
     const char *e = cfg_get("TOTK_GPU_INDEX");   // no fixed default: the best device when unset
     int want = e && *e ? atoi(e) : -1;
     const char *name = cfg_get("TOTK_GPU_NAME");
+    int exact = 0;
+    for (uint32_t i = 0; name && *name && i < n; i++) {
+        VkPhysicalDeviceProperties p;
+        vkGetPhysicalDeviceProperties(pd[i], &p);
+        exact |= !strcasecmp(p.deviceName, name);
+    }
     int best = -1, best_score = -1;
     VkPhysicalDeviceProperties best_p = {0};
+retry:
     for (uint32_t i = 0; i < n; i++) {
         VkPhysicalDeviceProperties p;
         vkGetPhysicalDeviceProperties(pd[i], &p);
         rt_log("vk: gpu %u: %s (type %d, api %u.%u.%u)", i, p.deviceName, (int)p.deviceType, VK_API_VERSION_MAJOR(p.apiVersion),
                VK_API_VERSION_MINOR(p.apiVersion), VK_API_VERSION_PATCH(p.apiVersion));
         if (want >= 0 && (int)i != want) continue;
-        if (name && *name && !name_has(p.deviceName, name)) continue;
+        if (name && *name && !(exact ? !strcasecmp(p.deviceName, name) : name_has(p.deviceName, name))) continue;
         if (p.apiVersion < VK_API_VERSION_1_3) { rt_log("vk: gpu %u skipped: Vulkan below 1.3", i); continue; }
         const char *miss = missing_required(pd[i]);
         if (miss) { rt_log("vk: gpu %u skipped: missing extension %s", i, miss); continue; }
@@ -222,10 +231,16 @@ static int pick_device(void) {
             best_score = score; best = (int)i; best_p = p;
         }
     }
+    if (best < 0 && (want >= 0 || (name && *name))) {
+        // The chosen GPU is not there this time (an external GPU unplugged, a vendor's switchable-graphics layer that
+        // shows one GPU only, a driver removed): the game starts on the best other one instead of not at all.
+        if (want >= 0) rt_log("vk: TOTK_GPU_INDEX=%d is not usable (see above); choosing automatically", want);
+        else rt_log("vk: no usable gpu matches TOTK_GPU_NAME=%s (see above); choosing automatically", name);
+        want = -1, name = NULL;
+        goto retry;
+    }
     if (best < 0) {
-        if (want >= 0) rt_log("vk: TOTK_GPU_INDEX=%d is not usable (see above)", want);
-        else if (name && *name) rt_log("vk: no usable gpu matches TOTK_GPU_NAME=%s (see above)", name);
-        else rt_log("vk: no device with Vulkan 1.3 and the required extensions (see above)");
+        rt_log("vk: no device with Vulkan 1.3 and the required extensions (see above)");
         free(pd);
         return 0;
     }

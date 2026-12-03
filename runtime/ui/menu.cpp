@@ -506,19 +506,24 @@ static void test_apply_sets(uint64_t frame) {
 enum { MAX_GPUS = 8 };
 static char g_gpu_names[MAX_GPUS][VK_MAX_PHYSICAL_DEVICE_NAME_SIZE];
 static int g_gpu_n = -1;   // -1: not listed yet
+static VkInstance g_instance;   // the renderer's, for row_gpu
 
-// The Vulkan devices in vkEnumeratePhysicalDevices order, which TOTK_GPU_INDEX counts in (vk_device.c pick_device).
+// The Vulkan devices by name, in vkEnumeratePhysicalDevices order, each name once: a GPU the loader lists twice (an old
+// driver's ICD left behind) is one choice, and vk_device.c pick_device keeps its newer driver.
 static void list_gpus(VkInstance inst) {
     if (g_gpu_n >= 0) return;
     VkPhysicalDevice pd[MAX_GPUS];
     uint32_t n = MAX_GPUS;
     if (vkEnumeratePhysicalDevices(inst, &n, pd) < 0) n = 0;   // VK_INCOMPLETE keeps the first MAX_GPUS
+    int k = 0;
     for (uint32_t i = 0; i < n; i++) {
         VkPhysicalDeviceProperties p;
         vkGetPhysicalDeviceProperties(pd[i], &p);
-        snprintf(g_gpu_names[i], sizeof g_gpu_names[i], "%s", p.deviceName);
+        int seen = 0;
+        for (int j = 0; j < k; j++) seen |= !strcmp(g_gpu_names[j], p.deviceName);
+        if (!seen) snprintf(g_gpu_names[k++], sizeof g_gpu_names[0], "%s", p.deviceName);
     }
-    g_gpu_n = (int)n;
+    g_gpu_n = k;
 }
 
 // Window sizes: the common 16:9 sizes that fit the monitor, the 1920x1080 default, the common 21:9 and 32:9 monitor
@@ -644,17 +649,36 @@ static void row_render_scale(void) {
     opt_choice_list("TOTK_RENDER_SCALE", UI_MENU_RENDER_SCALE, vals, names, N, UI_MENU_RENDER_SCALE_DESC);
 }
 
+// The choice is saved as the device's name (TOTK_GPU_NAME), not its index: the loader's order can differ from one start
+// to the next (a hybrid laptop, a vendor's switchable-graphics layer, a driver installed or removed), and an index then
+// names another GPU, so a pick seemed to take only after a few restarts. Choosing clears an index left in totk.ini by
+// an older build; that index alone still shows here until a name is chosen.
 static void row_gpu(void) {
     const char *vals[MAX_GPUS + 1], *names[MAX_GPUS + 1];
-    char idx[MAX_GPUS][4];
     vals[0] = "";
     names[0] = menu_text(UI_MENU_GPU_AUTO);
-    for (int i = 0; i < g_gpu_n; i++) {
-        snprintf(idx[i], sizeof idx[i], "%d", i);
-        vals[i + 1] = idx[i];
-        names[i + 1] = g_gpu_names[i];
+    for (int i = 0; i < g_gpu_n; i++) vals[i + 1] = names[i + 1] = g_gpu_names[i];
+    int cur = -1;
+    const char *name = cfg_get("TOTK_GPU_NAME"), *index = cfg_get("TOTK_GPU_INDEX");
+    if (name && *name) {
+        for (int i = 0; i < g_gpu_n && cur < 0; i++)
+            if (!strcmp(g_gpu_names[i], name)) cur = i + 1;
+    } else if (index && *index) {
+        // The index counts every device, the list each name once: find the name the index stood for.
+        VkPhysicalDevice pd[MAX_GPUS];
+        uint32_t n = MAX_GPUS;
+        int want = atoi(index);
+        if (g_instance && vkEnumeratePhysicalDevices(g_instance, &n, pd) >= 0 && want >= 0 && (uint32_t)want < n) {
+            VkPhysicalDeviceProperties p;
+            vkGetPhysicalDeviceProperties(pd[want], &p);
+            for (int i = 0; i < g_gpu_n && cur < 0; i++)
+                if (!strcmp(g_gpu_names[i], p.deviceName)) cur = i + 1;
+        }
+    } else cur = 0;
+    if (opt_choice_list("TOTK_GPU_NAME", UI_MENU_GPU, vals, names, g_gpu_n + 1, UI_MENU_GPU_DESC, cur, NULL)) {
+        static const char *const index_key[] = {"GPU_INDEX"};
+        cfg_reset(index_key, 1);
     }
-    opt_choice_list("TOTK_GPU_INDEX", UI_MENU_GPU, vals, names, g_gpu_n + 1, UI_MENU_GPU_DESC);
 }
 
 // The game language: one entry per language TotK ships (a Switch code that names it), each under its own name. The
@@ -916,9 +940,9 @@ static bool validation_layer_present(void) {
 
 // Every setting the menu shows back to its default (the environment's keys stay), written to totk.ini.
 static void reset_all(void) {
-    const char *keys[128];
+    const char *keys[192];
     int n = 0;
-    for (const CfgMeta *m; n < 128 && (m = cfg_meta_at(n)); n++) keys[n] = m->key;
+    for (const CfgMeta *m; n < 192 && (m = cfg_meta_at(n)); n++) keys[n] = m->key;
     int done = cfg_reset(keys, n);
     opt_save_soon();
     rt_log("menu: reset %d settings to their defaults", done);
@@ -1507,6 +1531,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
         ImGui::GetStyle().ScaleAllSizes(scale);
         g_style_scale = scale;
     }
+    g_instance = t->instance;
     list_gpus(t->instance);
     ImGuiIO &io = ImGui::GetIO();
     int reset = g_reset.exchange(0);

@@ -576,6 +576,23 @@ static void probe_feedback(uint32_t pid, uint32_t style) {
           near3(ms[0].dir, 1, 0, 0, 0.01),
           "fusion restart: %d states in the frame of the Start, %d after one sample (sampling %lld, angle %.4f rev)", same,
           next, (long long)ms[0].sampling, (double)ms[0].angle[2]);
+    // Zero drift: a controller lying flat whose gyro reads 0.03 rad/s about z (a typical bias). After 3 s at rest the bias
+    // is learnt and 4 s more turn the angle by almost nothing (0.03 rad/s for 4 s would be 0.019 rev); a real turn of
+    // 90 degrees a second afterwards still reads 0.25 rev in a second.
+    MotionFusion *z = motion_new();
+    const double biased[3] = {0, 0, 0.03}, biased_turn[3] = {0, 0, M_PI / 2 + 0.03};
+    t = 1000000000ull;
+    for (int i = 0; i < 750; i++) motion_feed(z, down, biased, t += 4000000);
+    motion_read(z, ms, 1, t + 1000000);
+    double a0 = ms[0].angle[2];
+    for (int i = 0; i < 1000; i++) motion_feed(z, down, biased, t += 4000000);
+    motion_read(z, ms, 1, t + 1000000);
+    double drift = ms[0].angle[2] - a0;
+    for (int i = 0; i < 250; i++) motion_feed(z, down, biased_turn, t += 4000000);
+    motion_read(z, ms, 1, t + 1000000);
+    double turned = ms[0].angle[2] - a0 - drift;
+    CHECK(fabs(drift) < 0.002 && fabs(turned - 0.25) < 0.005 && fabs(ms[0].gyro[2] - 0.25) < 0.002,
+          "gyro zero drift: %.4f rev in 4 s at rest with a 0.03 rad/s bias, a quarter turn reads %.4f rev", drift, turned);
     printf("hid feedback: vibration handles %#x %#x, six-axis %#x, at rest when stopped; fusion quarter turn %.4f rev\n",
            vh[0], vh[1], sh[0], quarter);
 }

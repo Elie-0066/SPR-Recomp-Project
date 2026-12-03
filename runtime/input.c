@@ -1033,6 +1033,7 @@ static int sensors_ready(SDL_Gamepad *src) {
     SDL_JoystickID id = SDL_GetGamepadID(src);
     if (id == sensor_pad) return sensor_ok;
     sensor_pad = id;
+    motion_bias_reset(motion_global());   // the bias is the old controller's
     // Nothing drains the SDL event queue: no event per sample (the data still updates, SDL_SendJoystickSensor)
     SDL_SetEventEnabled(SDL_EVENT_GAMEPAD_SENSOR_UPDATE, false);
     sensor_ok = has_motion(src) && SDL_SetGamepadSensorEnabled(src, SDL_SENSOR_GYRO, true) &&
