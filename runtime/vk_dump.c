@@ -709,6 +709,19 @@ static void describe_bindings(Str *b, const VkExec *ex, const VkPipeInfo *info) 
             sp(b, " | swz image %u%u%u%u slot %u%u%u%u", t->swz[0], t->swz[1], t->swz[2], t->swz[3], ssw[0], ssw[1], ssw[2],
                ssw[3]);
             if (hv && v.set_swizzle) sp(b, " view %u%u%u%u", v.swz[0], v.swz[1], v.swz[2], v.swz[3]);
+            // The Vulkan image, and the pass's attachments it is or that sit at its address as another image (an
+            // alias): vk_exec_draw.c feedback_scan compares images, so an alias read while its target is written is not
+            // seen as a feedback loop and gets neither a copy nor a barrier.
+            sp(b, " | vkimage %#llx", (unsigned long long)(uintptr_t)t->image);
+            for (int a = 0; a < 9; a++) {
+                static const char *const tags[9] = {"t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7", "td"};
+                const VkExecTarget *at = a < 8 ? &ex->color[a] : &ex->depth;
+                if ((a < 8 && a >= (int)ex->pass_ncolor) || !at->image || !at->tex) continue;
+                if (at->image == t->image) sp(b, " = target %s", tags[a]);
+                else if ((uint64_t)(uintptr_t)at->tex->mem == t->addr)
+                    sp(b, " != target %s at the same address (vkimage %#llx)", tags[a],
+                       (unsigned long long)(uintptr_t)at->image);
+            }
             sp(b, "\n");
             int wanted = 0;
             for (int k = 0; k < nwant_tex; k++)
@@ -799,9 +812,10 @@ static void target_line(VkExec *ex, const VkExecTarget *t, const char *tag, int 
                                               t->height, 1, name) :
                       t->is3d ? "3D slice (the volume is dumped as lut<id> where it is sampled)" :
                       copy_out(ex, t->image, t->format, t->aspect, t->level, t->base_layer, t->width, t->height, 1, name);
-    fprintf(passes_f, "  %s: nvn %#x %s(%d) %ux%u level %u layers %u+%u samples %u addr %#llx -> %s.png%s%s\n", tag,
-            t->nvn_format, fmt_name(t->format, fn), (int)t->format, t->width, t->height, t->level, t->base_layer,
-            t->layers, t->samples, (unsigned long long)(uintptr_t)t->tex->mem, name, why ? " skipped: " : "",
+    fprintf(passes_f, "  %s: nvn %#x %s(%d) %ux%u level %u layers %u+%u samples %u addr %#llx vkimage %#llx -> %s.png%s%s\n",
+            tag, t->nvn_format, fmt_name(t->format, fn), (int)t->format, t->width, t->height, t->level, t->base_layer,
+            t->layers, t->samples, (unsigned long long)(uintptr_t)t->tex->mem, (unsigned long long)(uintptr_t)t->image,
+            name, why ? " skipped: " : "",
             why ? why : "");
 }
 
