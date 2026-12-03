@@ -69,6 +69,15 @@ int vk_hdr_surface_format(const VkSurfaceFormatKHR *f, uint32_t n, VkSurfaceForm
             o += snprintf(b + o, sizeof b - (size_t)o, " %d/%d", (int)f[i].format, (int)f[i].colorSpace);
         rt_log("hdr: surface formats (VkFormat/VkColorSpaceKHR):%s", b);
     }
+    // With the system's HDR off for this display, an offered HDR10 format would switch the display itself (NVIDIA on
+    // Windows: gfx_window_os_hdr): stay SDR, as with no HDR10 format at all. -1 (unknown, Linux) lets the formats decide.
+    if (gfx_window_os_hdr() == 0) {
+        if (!logged)
+            rt_log("hdr: Windows' \"Use HDR\" is off for this display, so the picture stays SDR (turn it on in the "
+                   "display settings for HDR)");
+        logged = 1;
+        return 0;
+    }
     for (int pass = 0; pass < 2; pass++)
         for (uint32_t i = 0; i < n; i++)
             if (f[i].colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT &&

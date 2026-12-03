@@ -155,6 +155,8 @@ static void refresh_rate_update(void) {
     gfx_window_set_refresh(hz);
 }
 
+int gfx_window_os_hdr(void) { return -1; }   // the surface's formats decide (vk_hdr_surface_format)
+
 int gfx_window_monitor_size(int *w, int *h) {
     if (!g_win) return 0;
     const SDL_DisplayMode *m = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(g_win));

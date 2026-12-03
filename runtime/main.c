@@ -554,7 +554,12 @@ static void portable_paths(RtConfig *c) {
     if (!cut) return;
     *cut = 0;
     c->exefs = portable_path(exe, "TOTK_EXEFS", "exefs", "main.npdm", pp_exefs, sizeof pp_exefs, c->exefs);
+    const char *baked_romfs = c->romfs;
     c->romfs = portable_path(exe, "TOTK_ROMFS", "romfs", "romfs.bin", pp_romfs, sizeof pp_romfs, c->romfs);
+    // Raiders reads a loose RomFS folder, which has no romfs.bin: when the path baked in at build time is gone (an
+    // install folder moved or copied elsewhere, SPR issue #53), a romfs folder next to the executable stands in.
+    if (c->romfs == baked_romfs && !(baked_romfs && plat_dir_exists(baked_romfs)))
+        c->romfs = portable_path(exe, "TOTK_ROMFS", "romfs", NULL, pp_romfs, sizeof pp_romfs, c->romfs);
     c->profile = portable_path(exe, "TOTK_PROFILE_DIR", "profile", NULL, pp_profile, sizeof pp_profile, c->profile);
 }
 

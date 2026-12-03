@@ -204,6 +204,39 @@ static void refresh_rate_update(HWND h, int force) {
     gfx_window_set_refresh(monitor_rate_hz(mon));
 }
 
+// Whether Windows' "Use HDR" is on for the display the window is on: 1, 0, or -1 when it cannot tell. NVIDIA's driver
+// offers HDR10 surface formats with it off too, and an HDR10 swapchain then switches the display to HDR itself, as an
+// exclusive full screen would, and the desktop's colours stay wrong after the game closes (SPR issue #57, Windows 10).
+int gfx_window_os_hdr(void) {
+    MONITORINFOEXW mi = {.cbSize = sizeof mi};
+    if (!GetMonitorInfoW(MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTOPRIMARY), (MONITORINFO *)&mi)) return -1;
+    int on = -1;
+    UINT32 np = 0, nm = 0;
+    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &np, &nm) == ERROR_SUCCESS && np && nm) {
+        DISPLAYCONFIG_PATH_INFO *paths = calloc(np, sizeof *paths);
+        DISPLAYCONFIG_MODE_INFO *modes = calloc(nm, sizeof *modes);
+        if (paths && modes && QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &np, paths, &nm, modes, NULL) == ERROR_SUCCESS)
+            for (UINT32 i = 0; i < np && on < 0; i++) {
+                DISPLAYCONFIG_SOURCE_DEVICE_NAME src = {.header = {.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+                                                                   .size = sizeof src,
+                                                                   .adapterId = paths[i].sourceInfo.adapterId,
+                                                                   .id = paths[i].sourceInfo.id}};
+                if (DisplayConfigGetDeviceInfo(&src.header) != ERROR_SUCCESS || wcscmp(src.viewGdiDeviceName, mi.szDevice))
+                    continue;
+                DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO ac = {
+                    .header = {.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
+                               .size = sizeof ac,
+                               .adapterId = paths[i].targetInfo.adapterId,
+                               .id = paths[i].targetInfo.id}};
+                if (DisplayConfigGetDeviceInfo(&ac.header) == ERROR_SUCCESS)
+                    on = ac.advancedColorSupported ? ac.advancedColorEnabled != 0 : 0;
+            }
+        free(paths);
+        free(modes);
+    }
+    return on;
+}
+
 int gfx_window_monitor_size(int *w, int *h) {
     MONITORINFO mi = {sizeof mi};
     if (!g_hwnd || !GetMonitorInfoW(MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTOPRIMARY), &mi)) return 0;

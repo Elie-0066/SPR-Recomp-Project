@@ -524,7 +524,10 @@ static void init_once(void *param) {
     load_index();
     const char *dir = rt_config()->romfs;
 #ifdef ROMFS_DIRECTORY
-    need(plat_dir_exists(dir), "loose RomFS directory is missing");
+    // Name the folder: a player who copied only the executable (SPR issue #53) sees where the game files go.
+    if (!plat_dir_exists(dir))
+        rt_fatal("RomFS: the game's RomFS folder %s is missing; put the extracted romfs folder next to the executable "
+                 "or name its place with --romfs or TOTK_ROMFS", dir ? dir : "(none)");
     snprintf(image_file, sizeof image_file, "%s", dir);
     rt_log("RomFS directory %s: %llu indexed files", dir, (unsigned long long)file_count);
     // Overlays work on a loose folder too (Raiders' romfs-patches-xbox): overlay_load hashes each original in the
