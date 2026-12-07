@@ -219,12 +219,17 @@ static int import_pool(VkCtx *c, PoolRec *r, uint64_t addr, uint64_t size) {
 // them; the memory census of the same runs had the GPU resolve only 6% of the imported pools at frame 600 and 27% at
 // frame 5400. On a scripted 72 s route (RTX 5060 Ti) it cut the imports from 3219 to 901 and their total from 27 s to
 // 1.2 s, and the stalls from four of 360 to 950 ms to one of 993 ms.
-// Shadow storage copies the guest pages when it is made, so it always imports at once.
+// Shadow storage (Linux) is deferred the same way. It copies the guest pages when it is made (shadow_pool), so made at
+// the first GPU use it starts from the guest's bytes of that moment, and the sync before the submit (vk_mem_shadow_sync)
+// copies what the CPU writes later, as for a shadow made at nvnMemoryPoolInitialize. Made at once, every CPU-visible
+// pool doubled its guest memory in host-visible GPU memory: 6551 pools of 3271 MiB at frame 600 on a Z2 Extreme
+// (issue #56), of which the GPU had used 14 pools of 20 MiB, and a Steam Deck lost its device loading the tutorial with
+// its host heap at 4643 MiB of a 3072 MiB budget and its other heap full (issue #58).
 static int lazy_enabled(void) {
     static int on = -1;
     if (on < 0) {
         const char *e = cfg_get("TOTK_POOL_LAZY");
-        on = !(e && !strcmp(e, "0")) && !shadow_on;
+        on = !(e && !strcmp(e, "0"));
         if (on) rt_log("vk: imported pools are imported on their first GPU use (TOTK_POOL_LAZY)");
     }
     return on;
@@ -367,7 +372,7 @@ int vk_pool_init(pool_t *p) {
         r->kind = POOL_IMPORT;
         if (lazy_enabled()) {
             // Deferred (lazy_import): the host range is the one import_pool would compute, for code that reads it early.
-            uint64_t al = c->min_imported_host_alignment ? c->min_imported_host_alignment : 0x1000;
+            uint64_t al = shadow_on ? 0x1000 : c->min_imported_host_alignment ? c->min_imported_host_alignment : 0x1000;
             r->import_lo = r->lo & ~(al - 1);
             r->import_hi = (r->lo + r->size + al - 1) & ~(al - 1);
             r->lazy = 1;

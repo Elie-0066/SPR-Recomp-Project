@@ -146,6 +146,13 @@ Each one cost a session; they are listed so the next one does not repeat the sea
   through a stand-in; `DKB_BC_STANDIN_2D=1` takes them away from 2D BC images, as AMD's driver does. With it, the
   player's 128x128 BC4 opacity mask goes through stand-ins, its 2x2 and 1x1 levels through the buffer, and the body
   is drawn in the hub (RTX 3050). Not yet confirmed on an AMD GPU.
+- **Linux shadow storage is made at a pool's first GPU use** (`vk_memory.c` lazy_enabled), as Windows imports are.
+  Made at nvnMemoryPoolInitialize, every CPU-visible pool doubled its guest memory in host-visible GPU memory: 3271 MiB
+  in 6551 pools at frame 600 on a Z2 Extreme, of which the GPU had used 14 pools of 20 MiB. The Z2 then stalled 7 to
+  16 s per frame entering a run and locked up (issue #56), and a Steam Deck lost its device loading the tutorial with
+  its host heap at 4643 MiB of a 3072 MiB budget (issue #58). With `TOTK_SHADOW=1` on Windows the same mission route
+  ends with 178 MiB of shadows in 201 pools instead of 3816 MiB in 7709, and renders the same (RTX 3050).
+  `TOTK_POOL_LAZY=0` makes them at once again. Not yet confirmed on the Deck or the Z2.
 - **Bananza's light-quad skip does not apply** (`light_quad_fault_skip`): those quads are this game's lighting.
 - **Frame dumps.** `TOTK_DUMP=key` and F9 dump a frame; `TOTK_DUMP_PAIR=1` the next one too; `TOTK_DUMP_MIN_DRAWS=N` copies images only of passes with N draws or more (a full frame has 350 passes and the PNGs take minutes otherwise); `TOTK_DUMP_UBO=1` prints 32 uniform vectors per stage; `TOTK_DUMP_BUF=cs5` follows the buffer bound as compute SSBO slot 5. `TOTK_DUMP=probe` starts a dump by itself when the 78-layer reflection arrays are baked. The `hang:` lines the host writes after 10 s without a present name every guest thread, with its native stack.
 - **The 880x880 passes are the hub's ink.** FS `3f6af34afb0c405a` (VS `245a619125222d33`) is drawn about 285 times per frame into 880x880 targets in the character creator and the hub; in the levels the same pair draws into targets of other sizes, 90-170 times per frame. `vk_exec_draw.c` `raiders_skip_880` used to skip it at 880x880, when it held the character creator at 18-19 fps, and the hub's ground then took no ink. After the later fixes drawing it costs no measurable frame rate, so it is drawn by default; `TOTK_RAIDERS_SKIP_880=1` skips it again.
