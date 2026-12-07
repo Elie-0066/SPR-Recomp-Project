@@ -117,6 +117,35 @@ Each one cost a session; they are listed so the next one does not repeat the sea
   draw (`vk_exec_draw.c` `feedback_snapshot`, on by default on every GPU but NVIDIA's, `TOTK_FEEDBACK_SNAP`), as
   Maxwell's texture cache gives it the target's old content; Eglantine copies those targets on AMD too. The frame log's
   "copies" counts them. If the streaks stay, `TOTK_FEEDBACK=restart` is the next thing to try.
+- **The AMD streaks and white haze: 69-byte vertices (issues #2, #14, #29, #49).** The frame dumps of #49 (RX 7800 XT,
+  RX 9070) and the passes.txt of #29 show the streaks already in the depth pre-pass (pass 18 of the first zone's frame:
+  horizontal lines of geometry depth across the sky; the linear depth and lighting passes after it only carry them on).
+  That pass draws geometry (`vs b60abff7d38603c8`) from vertices of 69 bytes (0x483c = 268 x 69 bytes): RGB32F at 0
+  and 12, RG32F at 32, RGBA32F at 40, RGBA16 at 56, R8 at 64, so three vertices in four fetch 32-bit floats from
+  addresses that are not multiples of 4. Vulkan leaves that undefined; NVIDIA reads it as meant, AMD's own driver does
+  not, and RADV players (#39, #46) do not see it. Eglantine found the same layout on a Radeon 780M
+  (Djihads80/Eglantine PR 281). `vk_exec_draw.c` `vertex_repack` copies such streams before the draw, one buffer copy
+  region per vertex, into a buffer with the stride rounded up to 4 (an attribute at a misaligned offset moves to a slot
+  after the vertex, `vk_pipeline.c` `vk_pipeline_vertex_repack`), between the pass's end and its restart; the draw
+  reads the copy. The alignment is Vulkan's: the size of a component, 4 for a packed format. The hub and the first
+  mission also draw 4-byte attributes at offsets 10, 14 and 18 of 24- to 32-byte vertices; they are 2-byte aligned,
+  which Vulkan allows for their formats, so they are not repacked (`DKB_VERTEX_REPACK_DWORD=1` repacks them too, 11-23
+  draws a frame in the hub). `TOTK_VERTEX_REPACK` (on by default on AMD's drivers except RADV);
+  `DKB_VERTEX_REPACK_ALL=1` repacks every stream of up to 4096 vertices and `=2` also moves every attribute: tests of
+  the copies on NVIDIA (the title screen renders unchanged with both, at about 1 fps). The log names each repacked
+  layout once ("vertex stream ... repacked"), the frame log (`TOTK_TRACE=gfx`) counts the draws ("vertex repacks").
+  Not yet confirmed on an AMD GPU.
+- **The AMD device faults: BC stand-ins that are not whole blocks (issues #28, #55, #59, #61; probably #5 too).**
+  Every AMD Windows crash log ends a few draws after a 2D BC render target is drawn through a stand-in whose level is
+  not a multiple of 4 texels (1370x1675 through 343x419, 724x834 through 181x209, 1590x1875), with a device fault
+  "write invalid" at a page of GPU memory. `vk_exec.c` `bc_copy_back` copied the stand-in into the level with an
+  image copy whose extent counts stand-in texels, one per block: 1372x1676 texels into a 1370x1675 level, past the
+  image (VUID-vkCmdCopyImage-dstOffset-00151). NVIDIA clips it, AMD writes past the image. Such levels now go back
+  through a buffer (`bc_copy_buffer`), whose copy into the image takes the level's size in texels and may end inside a
+  block. `TOTK_BC_COPY_BUFFER=0` restores the image copy. NVIDIA has block views for these images and never draws
+  through a stand-in; `DKB_BC_STANDIN_2D=1` takes them away from 2D BC images, as AMD's driver does. With it, the
+  player's 128x128 BC4 opacity mask goes through stand-ins, its 2x2 and 1x1 levels through the buffer, and the body
+  is drawn in the hub (RTX 3050). Not yet confirmed on an AMD GPU.
 - **Bananza's light-quad skip does not apply** (`light_quad_fault_skip`): those quads are this game's lighting.
 - **Frame dumps.** `TOTK_DUMP=key` and F9 dump a frame; `TOTK_DUMP_PAIR=1` the next one too; `TOTK_DUMP_MIN_DRAWS=N` copies images only of passes with N draws or more (a full frame has 350 passes and the PNGs take minutes otherwise); `TOTK_DUMP_UBO=1` prints 32 uniform vectors per stage; `TOTK_DUMP_BUF=cs5` follows the buffer bound as compute SSBO slot 5. `TOTK_DUMP=probe` starts a dump by itself when the 78-layer reflection arrays are baked. The `hang:` lines the host writes after 10 s without a present name every guest thread, with its native stack.
 - **The 880x880 passes are the hub's ink.** FS `3f6af34afb0c405a` (VS `245a619125222d33`) is drawn about 285 times per frame into 880x880 targets in the character creator and the hub; in the levels the same pair draws into targets of other sizes, 90-170 times per frame. `vk_exec_draw.c` `raiders_skip_880` used to skip it at 880x880, when it held the character creator at 18-19 fps, and the hub's ground then took no ink. After the later fixes drawing it costs no measurable frame rate, so it is drawn by default; `TOTK_RAIDERS_SKIP_880=1` skips it again.

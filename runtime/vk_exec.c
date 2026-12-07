@@ -78,13 +78,14 @@ void vk_exec_frame_log(const tex_t *p, uint64_t frame) {
                                   fw[i].h, fw[i].fmt, fw[i].n);
     }
     rt_log("frame %llu: submits %llu passes %llu draws %llu/%llu clears %llu copies %llu dispatches %llu; present %p "
-           "%ux%u/%#x written %d; feedback draws %llu barriers %llu restarts %llu layouts %llu copies %llu; targets%s",
+           "%ux%u/%#x written %d; feedback draws %llu barriers %llu restarts %llu layouts %llu copies %llu; vertex repacks %llu; "
+           "targets%s",
            (unsigned long long)frame, (unsigned long long)f->submits,
            (unsigned long long)f->passes, (unsigned long long)f->draws, (unsigned long long)f->draws_seen,
            (unsigned long long)f->clears, (unsigned long long)f->copies, (unsigned long long)f->dispatches,
            p ? (const void *)p->mem : NULL, p ? p->d.width : 0, p ? p->d.height : 0, p ? (uint32_t)p->d.format : 0,
            hit, (unsigned long long)f->fb_draws, (unsigned long long)f->fb_barriers, (unsigned long long)f->fb_restarts,
-           (unsigned long long)f->fb_layouts, (unsigned long long)f->fb_snaps, list);
+           (unsigned long long)f->fb_layouts, (unsigned long long)f->fb_snaps, (unsigned long long)f->vtx_repacks, list);
     memset(f, 0, sizeof *f);
     nfw = 0;
 }
@@ -157,7 +158,22 @@ static int view_format(const tex_t *t, const view_t *v, int blocks, VkFormat *ou
 // (RX 9070 XT, driver 26.10.1, SPR issue #14) left a 400x240 BC5 target of Splatoon Raiders unrenderable, and the
 // cube-compatible BC images have no block views on AMD (vk_texture.c create_tex, TOTK_CUBE_BLOCK_VIEWS), so their
 // draws were left out.
-typedef struct { VkImage bc, img; VmaAllocation alloc; VkFormat fmt; uint32_t level, w, h, d; int is3d; } BcStandIn;
+// A level whose size is not a multiple of 4 (the 1370x1675 and 724x834 BC targets of the Raiders crashes, #28, #55,
+// #59, #61) cannot go back with an image copy: its extent counts the stand-in's texels, one per block, so it covers
+// 1372x1676 texels of a 1370x1675 level, past the image, which Vulkan does not allow (VUID-vkCmdCopyImage-dstOffset-00151).
+// NVIDIA clips it; AMD's Windows driver writes past the image, and every crash log of those issues ends a few draws
+// after such a stand-in with a device fault "write invalid". bc_copy_back copies those levels through a buffer
+// instead (xbuf), whose copy into the image takes the level's own size in texels (TOTK_BC_COPY_BUFFER=0: image copy).
+typedef struct {
+    VkImage bc, img;
+    VmaAllocation alloc;
+    VkFormat fmt;
+    uint32_t level, w, h, d;
+    int is3d;
+    uint32_t lw, lh, bpt;   // the level's size in texels; bytes per stand-in texel (0: no buffer path for fmt)
+    VkBuffer xbuf;          // bc_copy_back's buffer, made on first use
+    VmaAllocation xalloc;
+} BcStandIn;
 #define BC_STANDINS 64   // one per level drawn: 6 volumes of up to 7 levels at the logo
 static BcStandIn bcs[BC_STANDINS];
 static int nbcs;
@@ -182,6 +198,15 @@ static void memory_barrier(VkCommandBuffer cb, VkPipelineStageFlags2 src, VkAcce
     vkCmdPipelineBarrier2(cb, &di);
 }
 
+// Bytes per texel of a stand-in format (one BC block each), 0 for a format bc_copy_back copies with an image copy only.
+static uint32_t standin_bpt(VkFormat f) {
+    if (f >= VK_FORMAT_R32G32B32A32_UINT && f <= VK_FORMAT_R32G32B32A32_SFLOAT) return 16;
+    if ((f >= VK_FORMAT_R32G32_UINT && f <= VK_FORMAT_R32G32_SFLOAT) ||
+        (f >= VK_FORMAT_R16G16B16A16_UNORM && f <= VK_FORMAT_R16G16B16A16_SFLOAT))
+        return 8;
+    return 0;
+}
+
 // The stand-in of level level of a 3D BC image for draws through view format fmt, made on first use; 0 when none can
 // be made (logged). Replay thread.
 static int bc_standin(const VkTexImage *img, uint32_t level, VkFormat fmt, BcStandIn *out) {
@@ -202,7 +227,7 @@ static int bc_standin(const VkTexImage *img, uint32_t level, VkFormat fmt, BcSta
     uint32_t lw = level_extent(img->width, level), lh = level_extent(img->height, level);
     int is3d = img->type == VK_IMAGE_TYPE_3D;
     BcStandIn s = {img->image, VK_NULL_HANDLE, NULL, fmt, level, (lw + 3) / 4, (lh + 3) / 4,
-                   is3d ? level_extent(img->depth, level) : img->layers, is3d};
+                   is3d ? level_extent(img->depth, level) : img->layers, is3d, lw, lh, standin_bpt(fmt), VK_NULL_HANDLE, NULL};
     VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = fmt,
                             .extent = {s.w, s.h, 1}, .mipLevels = 1, .arrayLayers = s.d, .samples = VK_SAMPLE_COUNT_1_BIT,
                             .tiling = VK_IMAGE_TILING_OPTIMAL,
@@ -242,12 +267,52 @@ void vk_exec_bc_gone(VkImage image) {
     for (int i = 0; i < nbcs; i++)
         if (bcs[i].bc == image) {
             vk_defer_image(bcs[i].img, bcs[i].alloc);
+            if (bcs[i].xbuf) vk_defer_buffer(bcs[i].xbuf, bcs[i].xalloc);
             bcs[i--] = bcs[--nbcs];
         }
     plat_mutex_unlock(&bcs_lock);
 }
 
 // At a pass end: the planes the pass drew into a stand-in go to its texture.
+// bc_copy_back of a level whose size is not a multiple of 4: the stand-in's layers into s->xbuf, then into the level
+// with its size in texels (a copy of a buffer into a compressed image may end at the level's edge inside a block).
+// 0 when the image copy has to do it. Called with bcs_lock held, after the barrier that makes the pass's writes visible.
+static int bc_copy_buffer(VkExec *ex, const VkExecTarget *t, BcStandIn *s) {
+    static int on = -1;
+    if (on < 0) on = rt_knob("BC_COPY_BUFFER", "1");
+    if (!on || !s->bpt || (s->lw % 4 == 0 && s->lh % 4 == 0)) return 0;
+    if (!s->xbuf) {
+        VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                                 .size = (VkDeviceSize)s->w * s->h * s->d * s->bpt,
+                                 .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                 .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
+        VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+        if (vmaCreateBuffer(vk_ctx()->vma, &bi, &ai, &s->xbuf, &s->xalloc, NULL) != VK_SUCCESS) {
+            s->xbuf = VK_NULL_HANDLE;
+            return 0;
+        }
+        rt_log("vk: BC render target level %ux%u is not a whole number of blocks: its stand-in goes back through a buffer "
+               "(TOTK_BC_COPY_BUFFER)", s->lw, s->lh);
+    }
+    int is3d = s->is3d;
+    VkBufferImageCopy out = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, t->base_layer, t->layers},
+                             .imageExtent = {s->w, s->h, 1}};
+    vkCmdCopyImageToBuffer(ex->cb, t->image, VK_IMAGE_LAYOUT_GENERAL, s->xbuf, 1, &out);
+    memory_barrier(ex->cb, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT,
+                   VK_ACCESS_2_TRANSFER_READ_BIT);
+    // rows of s->w blocks, layers of s->h rows, as the copy above wrote them; the extent in texels of the level
+    VkBufferImageCopy in = {.bufferRowLength = s->w * 4, .bufferImageHeight = s->h * 4,
+                            .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, s->level, is3d ? 0 : t->base_layer,
+                                                 is3d ? 1 : t->layers},
+                            .imageOffset = {0, 0, is3d ? (int32_t)t->base_layer : 0},
+                            .imageExtent = {s->lw, s->lh, is3d ? t->layers : 1}};
+    vkCmdCopyBufferToImage(ex->cb, s->xbuf, s->bc, VK_IMAGE_LAYOUT_GENERAL, 1, &in);
+    memory_barrier(ex->cb, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                   VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
+    ex->recorded++;
+    return 1;
+}
+
 static void bc_copy_back(VkExec *ex, const VkExecTarget *t) {
     plat_mutex_lock(&bcs_lock);
     for (int i = 0; i < nbcs; i++) {
@@ -255,6 +320,7 @@ static void bc_copy_back(VkExec *ex, const VkExecTarget *t) {
         memory_barrier(ex->cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT,
                        VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
         int is3d = bcs[i].is3d;   // the drawn layers are depth planes of a 3D level, or layers of a 2D image
+        if (bc_copy_buffer(ex, t, &bcs[i])) break;
         VkImageCopy rg = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, t->base_layer, t->layers},
                           .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, bcs[i].level, is3d ? 0 : t->base_layer,
                                              is3d ? 1 : t->layers},

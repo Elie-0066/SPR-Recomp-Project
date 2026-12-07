@@ -491,12 +491,14 @@ static void twins_release(VkCtx *c);
 // Releases the stand-ins and the depth twins. The device must be idle; the game path leaves them to process exit like
 // the pipelines.
 static void snap_shutdown(void);   // feedback_snapshot's copies
+static void vertex_repack_shutdown(void);   // vertex_repack's buffers
 
 void vk_exec_draw_shutdown(void) {
     VkCtx *c = vk_ctx();
     if (!c) return;
     twins_release(c);
     snap_shutdown();
+    vertex_repack_shutdown();
     for (int i = 0; Z.ready && i < DV_COUNT; i++) {
         if (Z.img[i].sview != Z.img[i].view) vkDestroyImageView(c->device, Z.img[i].sview, NULL);
         vkDestroyImageView(c->device, Z.img[i].view, NULL);
@@ -2664,7 +2666,160 @@ static void record_fixed(VkExec *ex) {
     ex->dirty = 0;
 }
 
-static void bind_vertex_buffers(VkExec *ex) {
+// ---- vertex data whose fetches are not aligned (AMD; issues #2, #14, #29, #49)
+// Splatoon Raiders draws some geometry of the first zone's depth pre-pass from 69-byte vertices: positions, normals and
+// texture coordinates are 32-bit floats at addresses that are not multiples of 4 in three vertices out of four. Vulkan
+// leaves such fetches undefined; NVIDIA reads the bytes as meant, AMD's own driver does not, and the frame dumps of #29
+// and #49 (RX 7800 XT, RX 9070) show the depth those draws write as horizontal streaks across the sky, which the
+// lighting turns into the white haze and lines the reports show. Eglantine found the same layout (Djihads80/Eglantine
+// PR 281, "repack 69-byte vertices to 72 bytes"); the approach here is ours. Before such a draw the vertices are copied
+// with one buffer copy region per vertex into a buffer whose stride is rounded up to 4, a misaligned attribute moved
+// to an aligned slot after the vertex (vk_pipeline_vertex_repack), and the draw reads that buffer. The copy runs on
+// the GPU, between the pass's end and its restart (as feedback_snapshot does), so it reads what the GPU sees, mirrors
+// included. TOTK_VERTEX_REPACK: 1 by default on AMD's drivers other than RADV (which reads these vertices correctly,
+// #39 and #46 show none of it), 0 elsewhere.
+enum { VR_CACHE = 32, VR_MAX_REGIONS = 1u << 17 };
+static struct { uint64_t addr, key; VkDeviceSize size; VkBuffer buf; VmaAllocation alloc; uint64_t used; } vr_cache[VR_CACHE];
+static int vr_n;
+static uint64_t vr_clock;
+static VkBufferCopy *vr_reg;
+static size_t vr_cap;
+static struct { uint32_t streams; VkBuffer buf[16]; VkDeviceSize size[16]; } VR;   // the draw being prepared
+
+static int vertex_repack_on(void) {
+    static int on = -1;
+    if (on < 0) {
+        on = rt_knob("VERTEX_REPACK", vk_caps.amd && !vk_caps.radv ? "1" : "0");
+        rt_log("vk: vertex data with misaligned fetches is repacked: %s (TOTK_VERTEX_REPACK)", on ? "on" : "off");
+    }
+    return on;
+}
+
+// The buffer the repacked vertices of the stream at addr go to; it is kept for later draws of the same layout and
+// written again by each of them (the barriers around the copy order it after the reads of earlier draws).
+static VkBuffer vr_buffer(uint64_t addr, uint64_t key, VkDeviceSize size) {
+    for (int i = 0; i < vr_n; i++)
+        if (vr_cache[i].addr == addr && vr_cache[i].key == key && vr_cache[i].size == size) {
+            vr_cache[i].used = ++vr_clock;
+            return vr_cache[i].buf;
+        }
+    int at = vr_n;
+    if (vr_n == VR_CACHE) {   // full: the least recently used one goes once the GPU is done with it
+        at = 0;
+        for (int i = 1; i < vr_n; i++)
+            if (vr_cache[i].used < vr_cache[at].used) at = i;
+        vk_defer_buffer(vr_cache[at].buf, vr_cache[at].alloc);
+    }
+    VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = size,
+                             .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                             .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
+    VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+    VkBuffer buf;
+    VmaAllocation alloc;
+    if (vmaCreateBuffer(vk_ctx()->vma, &bi, &ai, &buf, &alloc, NULL) != VK_SUCCESS) {
+        if (at < vr_n) vr_cache[at] = vr_cache[--vr_n];
+        return VK_NULL_HANDLE;
+    }
+    vr_cache[at].addr = addr, vr_cache[at].key = key, vr_cache[at].size = size;
+    vr_cache[at].buf = buf, vr_cache[at].alloc = alloc, vr_cache[at].used = ++vr_clock;
+    if (at == vr_n) vr_n++;
+    return buf;
+}
+
+static uint64_t vr_key(const VkVtxRepack *r, uint32_t b) {
+    uint64_t h = 1469598103934665603ull;
+#define VR_MIX(v) (h = (h ^ (uint64_t)(v)) * 1099511628211ull)
+    VR_MIX(r->old_stride[b]), VR_MIX(r->new_stride[b]), VR_MIX(r->nmove[b]);
+    for (int m = 0; m < r->nmove[b]; m++) VR_MIX(r->move[b][m].from), VR_MIX(r->move[b][m].to), VR_MIX(r->move[b][m].size);
+#undef VR_MIX
+    return h;
+}
+
+// Before the pipeline lookup: repacks the streams of the draw with state *s whose fetches are misaligned and rewrites
+// *s to the new layout; bind_vertex_buffers then binds the copies (VR). Nothing changes when a stream cannot be done.
+static void vertex_repack(VkExec *ex, VkPipeState *s) {
+    VR.streams = 0;
+    if (!vertex_repack_on() || !ex->in_pass) return;
+    uint64_t addr[16];
+    for (int b = 0; b < 16; b++) addr[b] = ex->vbuf[b].address;
+    VkPipeState t = *s;
+    VkVtxRepack r;
+    static int all = -1;   // DKB_VERTEX_REPACK_ALL=1: every stream, =2 every attribute moved too (tests of the copies)
+    if (all < 0) all = getenv("DKB_VERTEX_REPACK_ALL") ? atoi(getenv("DKB_VERTEX_REPACK_ALL")) : 0;
+    if (!vk_pipeline_vertex_repack(&t, addr, all, &r)) return;
+    VkMemSpan sp[16];
+    VkDeviceSize n[16];
+    uint32_t cnt[16];
+    VkBuffer dst[16];
+    size_t total = 0;
+    for (uint32_t b = 0; b < 16; b++) {
+        if (!(r.streams >> b & 1)) continue;
+        const NVNbufferRange *rg = &ex->vbuf[b];
+        if (!rg->address || !vk_mem_resolve(rg->address, 1, &sp[b])) return;
+        VK_MEM_USE(sp[b]);
+        n[b] = rg->size && rg->size < sp[b].avail ? rg->size : sp[b].avail;
+        uint64_t c = (n[b] + r.old_stride[b] - 1) / r.old_stride[b];
+        if (!c || total + c * (1u + r.nmove[b]) > VR_MAX_REGIONS || (all && c > 4096)) return;
+        cnt[b] = (uint32_t)c;
+        total += c * (1u + r.nmove[b]);
+        dst[b] = vr_buffer(rg->address, vr_key(&r, b), (VkDeviceSize)c * r.new_stride[b]);
+        if (!dst[b]) return;
+    }
+    if (total > vr_cap) {
+        VkBufferCopy *p = realloc(vr_reg, total * sizeof *p);
+        if (!p) return;
+        vr_reg = p, vr_cap = total;
+    }
+    static uint64_t told[32];   // each layout is logged once (the first 32)
+    static int ntold;
+    {
+        for (uint32_t b = 0; b < 16; b++) {
+            if (!(r.streams >> b & 1)) continue;
+            uint64_t k = vr_key(&r, b);
+            int seen = 0;
+            for (int i = 0; i < ntold; i++) seen |= told[i] == k;
+            if (seen || ntold == 32) continue;
+            told[ntold++] = k;
+            char mv[160] = "";
+            size_t o = 0;
+            for (int m = 0; m < r.nmove[b] && o < sizeof mv - 32; m++)
+                o += (size_t)snprintf(mv + o, sizeof mv - o, " %u bytes %u->%u", r.move[b][m].size, r.move[b][m].from,
+                                      r.move[b][m].to);
+            rt_log("vk: vertex stream %u at %#llx: stride %u repacked to %u, %u vertices; moved:%s", b,
+                   (unsigned long long)addr[b], r.old_stride[b], r.new_stride[b], cnt[b], o ? mv : " none");
+        }
+    }
+    vk_exec_barrier(ex);   // ends the pass; earlier draws are done reading the copies, writes to the sources are visible
+    for (uint32_t b = 0; b < 16; b++) {
+        if (!(r.streams >> b & 1)) continue;
+        uint32_t k = 0, os = r.old_stride[b], ns = r.new_stride[b];
+        for (uint32_t i = 0; i < cnt[b]; i++) {
+            VkDeviceSize base = (VkDeviceSize)i * os, left = n[b] - base;
+            vr_reg[k++] = (VkBufferCopy){sp[b].offset + base, (VkDeviceSize)i * ns, left < os ? left : os};
+            for (int m = 0; m < r.nmove[b]; m++) {
+                if (r.move[b][m].from >= left) continue;
+                VkDeviceSize z = left - r.move[b][m].from;
+                vr_reg[k++] = (VkBufferCopy){sp[b].offset + base + r.move[b][m].from, (VkDeviceSize)i * ns + r.move[b][m].to,
+                                             z < r.move[b][m].size ? z : r.move[b][m].size};
+            }
+        }
+        vkCmdCopyBuffer(ex->cb, sp[b].buffer, dst[b], k, vr_reg);
+        ex->recorded++;
+        VR.buf[b] = dst[b], VR.size[b] = (VkDeviceSize)cnt[b] * ns;
+    }
+    vk_exec_frame.vtx_repacks++;
+    vk_exec_pass_begin(ex);   // its barrier makes the copies visible to the vertex fetch
+    VR.streams = r.streams;
+    *s = t;
+}
+
+static void vertex_repack_shutdown(void) {
+    for (int i = 0; i < vr_n; i++) vk_defer_buffer(vr_cache[i].buf, vr_cache[i].alloc);
+    vr_n = 0;
+    free(vr_reg), vr_reg = NULL, vr_cap = 0;
+}
+
+static void bind_vertex_buffers(VkExec *ex, const VkPipeState *s) {
     VkBuffer vb[17];
     VkDeviceSize vo[17], vsz[17], vstr[17];
     int vcls[17] = {0};
@@ -2674,14 +2829,18 @@ static void bind_vertex_buffers(VkExec *ex) {
     // (vk_mem_gen, read before any resolve), resolves to that buffer again: most draws change one stream or none.
     uint64_t gen = vk_mem_gen();
     int same_gen = B.vb_valid && B.vgen == gen;
-    if (same_gen && !memcmp(B.vin, ex->vbuf, sizeof B.vin)) {   // no range changed: the loop below would rebuild B.vb..B.vstr
+    if (!VR.streams && same_gen && !memcmp(B.vin, ex->vbuf, sizeof B.vin)) {   // no range changed: the loop below would rebuild B.vb..B.vstr
         int same_str = 1;
-        for (int b = 0; b < 16 && !dyn; b++) same_str &= B.vstr[b] == ex->pipe.vstream[b].stride;
+        for (int b = 0; b < 16 && !dyn; b++) same_str &= B.vstr[b] == s->vstream[b].stride;
         if (same_str) return;
     }
     for (int b = 0; b < 17; b++) {
-        vb[b] = Z.zbuf, vo[b] = 0, vsz[b] = ZERO_BYTES, vstr[b] = b < 16 ? ex->pipe.vstream[b].stride : 0;
+        vb[b] = Z.zbuf, vo[b] = 0, vsz[b] = ZERO_BYTES, vstr[b] = b < 16 ? s->vstream[b].stride : 0;
         if (b == VK_PIPE_ZERO_BINDING) continue;
+        if (b < 16 && (VR.streams >> b & 1)) {   // vertex_repack's copy
+            vb[b] = VR.buf[b], vsz[b] = VR.size[b];
+            continue;
+        }
         const NVNbufferRange *r = &ex->vbuf[b];
         if (same_gen && B.vin[b].address == r->address && B.vin[b].size == r->size) {
             vb[b] = B.vb[b], vo[b] = B.vo[b], vsz[b] = B.vsz[b], vcls[b] = B.vcls[b], vpool[b] = B.vpool[b];
@@ -2707,7 +2866,7 @@ static void bind_vertex_buffers(VkExec *ex) {
         for (int b = 0; b < 17; b++)
             if (vpool[b]) vk_mem_bound_note(vpool[b]);
     memcpy(B.vb, vb, sizeof vb), memcpy(B.vo, vo, sizeof vo), memcpy(B.vsz, vsz, sizeof vsz), memcpy(B.vstr, vstr, sizeof vstr);
-    B.vb_valid = 1;
+    B.vb_valid = !VR.streams;   // the copies are this draw's alone: the next draw resolves its streams again
 }
 
 // TOTK_PIPE_SKIP: which draws are skipped, rather than waited for, while their shaders or pipeline build.
@@ -3103,6 +3262,7 @@ static int prepare_draw_impl(VkExec *ex, int prim, int32_t count, int restart) {
     s.depth_minus_w = (uint8_t)(nvn_depth_minus_w() != 0);
     s.y_flip = 1;
     s.prim_restart = (uint8_t)(restart != 0);
+    vertex_repack(ex, &s);   // AMD: misaligned vertex fetches read a repacked copy; s takes its layout
     DP_MARK(DP_PIPE_PREP);
     const VkPipeInfo *info = NULL;
     int pending;
@@ -3204,7 +3364,7 @@ static int prepare_draw_impl(VkExec *ex, int prim, int32_t count, int restart) {
     if (fbl & ex->fb_dirty) feedback_barrier(ex);
     feedback_written(ex, &s);
     DP_MARK(DP_FEEDBACK);
-    bind_vertex_buffers(ex);
+    bind_vertex_buffers(ex, &s);
     DP_MARK(DP_VB);
     if (vk_dump_armed) vk_dump_draw(ex, &s, p, info);
     vk_exec_oq_draw(ex);

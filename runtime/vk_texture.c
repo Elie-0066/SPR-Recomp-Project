@@ -462,8 +462,13 @@ static Tex *create_tex(const tex_t *t, const TexKey *k, int defer_init) {
         cube_bv = rt_knob("CUBE_BLOCK_VIEWS", vk_caps.amd ? "0" : "1");
         if (!cube_bv) rt_log("vk: cube-compatible BC textures have no block views (TOTK_CUBE_BLOCK_VIEWS=0)");
     }
+    // DKB_BC_STANDIN_2D=1: 2D BC images without block views, so their draws take the stand-in path as on AMD's Windows
+    // driver (a test of vk_exec.c bc_copy_back on other GPUs)
+    static int standin_2d = -1;
+    if (standin_2d < 0) standin_2d = getenv("DKB_BC_STANDIN_2D") && atoi(getenv("DKB_BC_STANDIN_2D")) > 0;
     if (!ds && samples == 1 && f.vk == f.ideal && nvn_fmt_bpb(d->format, &bw, &bh) && bw == 4 && bh == 4 &&
-        (type != VK_IMAGE_TYPE_3D || bv3d) && (cube_bv || !(flags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT))) {
+        (type != VK_IMAGE_TYPE_3D || bv3d) && (cube_bv || !(flags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT)) &&
+        !(standin_2d && type == VK_IMAGE_TYPE_2D)) {
         VkImageCreateInfo bc = ci;   // BC formats: renderable through views of their blocks (block_views_ok)
         bc.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         bc.flags |= VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;

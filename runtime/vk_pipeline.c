@@ -653,6 +653,86 @@ static void vertex_input(const VkPipeState *s, VtxInput *v) {
 
 int vk_pipeline_vertex_input_dynamic(void) { return ensure_init() && P.dyn_vi; }
 
+// Bytes one vertex attribute of format f takes (the formats vtx_formats and widen give), 0 for any other.
+static uint32_t vtx_format_bytes(VkFormat f) {
+    if (f >= VK_FORMAT_R8_UNORM && f <= VK_FORMAT_R8_SRGB) return 1;
+    if (f >= VK_FORMAT_R8G8_UNORM && f <= VK_FORMAT_R8G8_SRGB) return 2;
+    if (f >= VK_FORMAT_R8G8B8_UNORM && f <= VK_FORMAT_B8G8R8_SRGB) return 3;
+    if (f >= VK_FORMAT_R8G8B8A8_UNORM && f <= VK_FORMAT_A2B10G10R10_SINT_PACK32) return 4;
+    if (f >= VK_FORMAT_R16_UNORM && f <= VK_FORMAT_R16_SFLOAT) return 2;
+    if (f >= VK_FORMAT_R16G16_UNORM && f <= VK_FORMAT_R16G16_SFLOAT) return 4;
+    if (f >= VK_FORMAT_R16G16B16_UNORM && f <= VK_FORMAT_R16G16B16_SFLOAT) return 6;
+    if (f >= VK_FORMAT_R16G16B16A16_UNORM && f <= VK_FORMAT_R16G16B16A16_SFLOAT) return 8;
+    if (f >= VK_FORMAT_R32_UINT && f <= VK_FORMAT_R32_SFLOAT) return 4;
+    if (f >= VK_FORMAT_R32G32_UINT && f <= VK_FORMAT_R32G32_SFLOAT) return 8;
+    if (f >= VK_FORMAT_R32G32B32_UINT && f <= VK_FORMAT_R32G32B32_SFLOAT) return 12;
+    if (f >= VK_FORMAT_R32G32B32A32_UINT && f <= VK_FORMAT_R32G32B32A32_SFLOAT) return 16;
+    if (f == VK_FORMAT_B10G11R11_UFLOAT_PACK32) return 4;
+    return 0;
+}
+
+// The alignment Vulkan requires of a vertex attribute's address (vkCmdDraw, "the size of the components", the whole
+// format for a packed one): 4 for 32-bit components and packed formats, 2 for 16-bit ones, 1 for bytes. dword (test,
+// DKB_VERTEX_REPACK_DWORD=1): 4 for every format of 4 bytes or more, 2 for those of 2.
+static uint32_t vtx_align(VkFormat f, uint32_t n, int dword) {
+    if (dword) return n >= 4 ? (n % 4 == 0 ? 4 : n % 2 == 0 ? 2 : 1) : n == 2 ? 2 : 1;
+    if ((f >= VK_FORMAT_A8B8G8R8_UNORM_PACK32 && f <= VK_FORMAT_A2B10G10R10_SINT_PACK32) ||
+        f == VK_FORMAT_B10G11R11_UFLOAT_PACK32 || (f >= VK_FORMAT_R32_UINT && f <= VK_FORMAT_R32G32B32A32_SFLOAT))
+        return 4;
+    if (f >= VK_FORMAT_R16_UNORM && f <= VK_FORMAT_R16G16B16A16_SFLOAT) return 2;
+    return 1;
+}
+
+uint32_t vk_pipeline_vertex_repack(VkPipeState *s, const uint64_t addr[16], int all, VkVtxRepack *r) {
+    memset(r, 0, sizeof *r);
+    if (!s->vs) return 0;
+    GfxShaderIo io[32];
+    uint32_t used = gfx_shader_inputs(s->vs, io) & 0xffffu, want = 0;
+    uint32_t bytes[16] = {0}, align[16] = {0};
+    static int dword = -1;
+    if (dword < 0) dword = getenv("DKB_VERTEX_REPACK_DWORD") && atoi(getenv("DKB_VERTEX_REPACK_DWORD")) > 0;
+    va_st va[16];
+    for (int l = 0; l < 16; l++) {
+        memcpy(&va[l], &s->vattr[l], sizeof va[l]);
+        if (!(used >> l & 1) || !va[l].fmt || va[l].stream >= 16) continue;
+        VkFormat f = vk_vertex_format((int)va[l].fmt, NULL);
+        uint32_t n = f == VK_FORMAT_UNDEFINED ? 0 : vtx_format_bytes(f);
+        if (!n) continue;
+        bytes[l] = n, align[l] = vtx_align(f, n, dword);
+        uint32_t st = s->vstream[va[l].stream].stride, a = align[l];
+        if (!st) continue;   // one value for every vertex: left as it is
+        if (all || st % a || va[l].offset % a || addr[va[l].stream] % a || va[l].offset + n > st) want |= 1u << va[l].stream;
+    }
+    for (uint32_t b = 0; b < 16; b++) {
+        if (!(want >> b & 1)) continue;
+        uint32_t st = s->vstream[b].stride, ns = (st + 3) & ~3u, ok = 1;
+        r->old_stride[b] = st;
+        for (int l = 0; l < 16 && ok; l++) {
+            if (!bytes[l] || va[l].stream != b) continue;
+            uint32_t n = bytes[l], o = va[l].offset;
+            if (all < 2 && o % align[l] == 0 && o + n <= st) continue;   // stays where it is in the padded vertex
+            int m = 0;
+            while (m < r->nmove[b] && !(r->move[b][m].from == o && r->move[b][m].size >= n)) m++;
+            if (m == r->nmove[b]) {
+                if (m == VK_REPACK_MOVES) { ok = 0; break; }
+                r->move[b][m].from = o, r->move[b][m].to = ns, r->move[b][m].size = n;
+                ns += (n + 3) & ~3u;
+                r->nmove[b]++;
+            }
+            va[l].offset = r->move[b][m].to;
+        }
+        if (!ok) { r->nmove[b] = 0; continue; }
+        r->new_stride[b] = ns;
+        r->streams |= 1u << b;
+    }
+    if (!r->streams) return 0;
+    for (int l = 0; l < 16; l++)
+        if (bytes[l] && (r->streams >> va[l].stream & 1)) memcpy(&s->vattr[l], &va[l], sizeof va[l]);
+    for (uint32_t b = 0; b < 16; b++)
+        if (r->streams >> b & 1) s->vstream[b].stride = r->new_stride[b];
+    return r->streams;
+}
+
 PFN_vkCmdPushDescriptorSetKHR vk_pipeline_push_fn(void) { return ensure_init() ? P.push : NULL; }
 PFN_vkCmdPushDescriptorSetWithTemplateKHR vk_pipeline_push_tpl_fn(void) { return ensure_init() && P.tpl ? P.tpl_push : NULL; }
 PFN_vkUpdateDescriptorSetWithTemplate vk_pipeline_update_tpl_fn(void) { return ensure_init() && P.tpl ? P.tpl_update : NULL; }

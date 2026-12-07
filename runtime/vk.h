@@ -633,6 +633,23 @@ VkPipeline vk_pipeline_compute(const GfxShader *cs, const VkPipeInfo **info);
 // vk_pipeline_vertex_input_dynamic(), else from VkPipeState.vstream).
 void vk_pipeline_set_dynamic(VkCommandBuffer cb, const VkPipeState *s);
 int vk_pipeline_vertex_input_dynamic(void);    // 1: vertex input is VK_EXT_vertex_input_dynamic_state
+// Vertex data whose fetches are not aligned (vk_exec_draw.c vertex_repack). A stream is repacked when an attribute the
+// vertex shader reads from it sits at an address that is not a multiple of its alignment (the size of its components,
+// 4 for a packed format) in some vertex: the stride, the attribute's offset or the stream's address.
+// Vulkan leaves such fetches undefined; AMD's own driver reads the wrong bytes. The new layout keeps every byte of a
+// vertex at its place in a stride rounded up to 4, and moves each misaligned attribute to an aligned slot after it.
+enum { VK_REPACK_MOVES = 8 };
+typedef struct {
+    uint32_t streams;                      // streams repacked (bit per stream)
+    uint32_t old_stride[16], new_stride[16];
+    uint8_t nmove[16];
+    struct { uint32_t from, to, size; } move[16][VK_REPACK_MOVES];   // bytes of a vertex copied to another place
+} VkVtxRepack;
+// Fills r and rewrites s (attribute offsets and stream strides) for the streams to repack; addr: each stream's guest
+// address; all: 1 every stream the vertex shader reads, 2 also with every attribute moved (tests of the copies on GPUs
+// that read misaligned data right).
+// Returns r->streams.
+uint32_t vk_pipeline_vertex_repack(VkPipeState *s, const uint64_t addr[16], int all, VkVtxRepack *r);
 // Translator answers from the bound state: attr_type from the vertex attribute formats (vs), frag_out_type from the
 // colour target formats (fs). Other fields are left as they are; either pointer may be NULL.
 void vk_pipeline_answers(const VkPipeState *s, GfxShaderAnswers *vs, GfxShaderAnswers *fs);
