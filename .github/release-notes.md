@@ -1,4 +1,4 @@
-## v0.2.6: the right GPU at every start, a gyro that stays level, HDR only when Windows has it on
+## v0.2.7: fixes for the AMD streaks and crashes, and for the Steam Deck and ROG Xbox Ally running out of memory
 
 # **Don't forget to follow me on X for news about the next releases: https://x.com/Lyriiiie**
 
@@ -7,44 +7,58 @@
 
 SPR Recomp: a static recompilation of *Splatoon Raiders* (Switch 2) to a native Windows and Linux executable with a Vulkan renderer. It is an experimental fork of DKB Recomp (itself built on TotK Recomp).
 
-## New in 0.2.6
+## New in 0.2.7
 
-Each entry says whether it is **tested** or **experimental**. Experimental means that the code is in, but the maintainer has no hardware or setup to confirm it: please report whether it works for you.
+Each entry says whether it is **tested** or **experimental**. Experimental means that the code is in, but the maintainer has no hardware or setup to confirm it: please report whether it works for you. **This release is mostly for AMD and handheld players: please tell us whether it fixes your problem, even if it does.**
 
-- **The GPU picked in the F1 menu is kept at the next start** - **tested** on a single-GPU PC. Windows does not always list the GPUs in the same order, so the saved number could point at the other card, and some players had to restart several times to get theirs. The menu now saves the GPU's name (`gpu_name` in the `[display]` section of the settings file); a GPU that is no longer there falls back to the automatic choice instead of stopping.
-- **The gyro no longer drifts upwards over time** - **tested** with synthetic sensor data. A controller's gyro reads a small turn even when it lies still, and that error added up until the camera could not be brought back level. Like the Switch, the game now learns that error while the controller rests (about a second on a table) and removes it.
-- **The game starts when its install folder was moved** (issue #53) - **experimental**. The game looked for its RomFS only at the path recorded when it was built; a `romfs` folder next to `spr-recomp.exe` is now used when that path is gone, and the error names the folder it looked for.
-- **HDR is used only when Windows' "Use HDR" is on** (issue #57) - **experimental**. NVIDIA's driver let the game switch the display to HDR by itself on Windows 10, which made borderless behave like exclusive full screen and left the desktop's colours wrong after closing. With "Use HDR" off the game now stays in SDR.
-- **Draws that read their own picture keep working past eight of them in a frame** - **experimental**: the copies of those pictures are reused instead of running out.
-- **The frame dump (`TOTK_DUMP`) shows which images share the same memory**, to find the cause of the AMD white flashes and streaks (see below).
+- **The Steam Deck and the ROG Xbox Ally no longer run out of memory when entering a run** (issues #56 and #58) - **experimental** (tested on Windows with the Linux memory mode forced on). On Linux, every block of memory the game made got a second copy that the GPU could read, about 3.3 GB by the time the hub was loaded, while the GPU had used 20 MB of it. On a handheld that left nothing for the rest: the Steam Deck lost its GPU loading the tutorial, and the Z2 Extreme froze on the loading screen and needed a hard reset. The copy is now made only when the GPU first uses the memory: about 180 MB instead of 3.8 GB on the same route.
+- **The streaks and white haze on AMD GPUs on Windows** (issues #2, #14, #29, #49) - **experimental**. The first zone draws some objects with vertices of 69 bytes, a size whose values do not start on a multiple of 4 bytes. AMD's driver reads those values wrongly, NVIDIA's reads them as the Switch does. On AMD's own Windows driver the game now copies those vertices into a layout AMD reads correctly before drawing them. Thanks to Eglantine's developers, who found the same cause in their emulator.
+- **The AMD crashes (device lost) in the hub and the first zone on Windows** (issues #28, #55, #59, #61) - **experimental**. Some small compressed pictures the game draws into (sizes that are not a multiple of 4 pixels, like 2x2 or 1x1) were copied back past the end of their image on AMD, which crashed the GPU. They now go back through a buffer of the right size.
 
-**Not fixed yet:** the white flashes and streaks on AMD (issues #14, #29, #49), the AMD crashes (issues #28, #55, #56), the Switch 2 Pro Controller over Bluetooth (issue #45) and the flickering foliage on Intel Arc (issue #37).
+**Not fixed yet:** the Switch 2 Pro Controller over Bluetooth (issue #45) and the flickering foliage on Intel Arc (issue #37). The fixes above are untested on real AMD hardware: if a problem stays, see below.
 
-## AMD owners: how to report the white flashes, streaks and crashes
+## If a problem stays or a new one shows: what to send
 
-The maintainer has no AMD GPU, so your reports are the only way to fix these. A report with only a screenshot or "same here" cannot be used. Please put all of this in **one comment** on issue #49 (graphics) or open a new issue (crash):
+All three fixes can be turned off one by one, which tells right away whether one of them is the cause. Start the game from the install folder (with RecompLauncher: the `game` folder inside the launcher's install folder), adding **one** of these at a time:
 
-1. **Your hardware**: GPU model, driver version (Adrenalin on Windows, Mesa on Linux), Windows version or Linux distribution, and the SPR Recomp version. Update the driver first if it is older than a few months.
-2. **A log made with the AMD options.** Start the game from the install folder (with RecompLauncher: the `game` folder inside the launcher's install folder):
+| Setting | What it does | Default |
+|---|---|---|
+| `TOTK_POOL_LAZY=0` | Makes the GPU copy of the game's memory at once, as in 0.2.6 (Linux memory fix off) | on |
+| `TOTK_VERTEX_REPACK=0` / `=1` | Turns the vertex copy off, or on where it is off by default (Linux and NVIDIA) | on with AMD's Windows driver only |
+| `TOTK_BC_COPY_BUFFER=0` | Copies the small compressed pictures back as in 0.2.6 (crash fix off) | on |
+
+- Windows (Command Prompt): `set TOTK_VERTEX_REPACK=0` then `spr-recomp.exe --boot`
+- Windows (PowerShell): `$env:TOTK_VERTEX_REPACK="0"; .\spr-recomp.exe --boot`
+- Linux / Steam Deck: `TOTK_VERTEX_REPACK=0 ./spr-recomp --boot`
+
+Close the window or the terminal between two tries so a setting does not stay on.
+
+**AMD on Linux (Mesa RADV) with streaks or white haze:** the vertex copy is off there, because Mesa may read those vertices correctly. Please try `TOTK_VERTEX_REPACK=1` and say whether the streaks go.
+
+**What to look for in `logs/dkb.log`** (useful to say in the report, and to check that a fix is on):
+
+- `vk: vertex data with misaligned fetches is repacked: on` - the vertex fix is on. Lines `vk: vertex stream ... repacked to ...` follow when the game draws such vertices (the first zone): if they show and the streaks stay, say so.
+- `vk: BC render target level ... goes back through a buffer` - the crash fix was used.
+- `vk: imported pools are imported on their first GPU use (TOTK_POOL_LAZY)` - the memory fix is on.
+- With `TOTK_TRACE=perf`: `mem: shadow at frame ...` (Linux) gives the memory of those GPU copies, and `perf: frame ...` the video memory in use (`vram ... of ... MiB`). Send these for any memory problem or freeze on a handheld.
+- After a crash: the lines starting with `vk: device lost: heap` (how full the GPU memory was) and `vk: GPU breadcrumbs` (where the GPU stopped).
+
+**What to send** (in one comment on the issue, or a new issue):
+
+1. **Your hardware**: GPU or handheld model, driver version (Adrenalin on Windows, Mesa on Linux; on SteamOS or Bazzite the system version), Windows version or Linux distribution, and the SPR Recomp version.
+2. **A log made with the AMD options**, after playing until the glitch or the crash:
    - Windows (Command Prompt): `set TOTK_CRUMB_BIND=1` then `set TOTK_TRACE=perf` then `spr-recomp.exe --boot`
    - Windows (PowerShell): `$env:TOTK_CRUMB_BIND="1"; $env:TOTK_TRACE="perf"; .\spr-recomp.exe --boot`
    - Linux: `TOTK_CRUMB_BIND=1 TOTK_TRACE=perf ./spr-recomp --boot`
 
-   Play until the glitch or the crash, close the game, and attach `logs/dkb.log` (drag the file into the comment; do not paste it).
+   Attach `logs/dkb.log` (drag the file into the comment; do not paste it), and `dkb.1.log` if you started the game again since.
 3. **A screenshot** of the glitch, and where it shows (title, hub, which zone).
-4. **Which of these change the glitch.** Start the game the same way, adding **one** of these at a time, and say for each whether the glitch is the same, gone, or different (a screenshot if different):
-   - `TOTK_NAN_GUARD=mark` (the broken pixels turn magenta if they come from invalid numbers: a screenshot of that is very useful)
-   - `TOTK_FMZ=all`
-   - `TOTK_FEEDBACK_SNAP=0`
-   - `TOTK_VEC_INDEX_FIX=0`
-   - `TOTK_DEMOTE=0`
-
-   For example in PowerShell: `$env:TOTK_NAN_GUARD="mark"; .\spr-recomp.exe --boot`. Close the window or the terminal between two tries so a setting does not stay on.
-5. **If you can, a frame dump** of a frame with the glitch on screen. The game counts about 60 frames a second from its start, so for a glitch that shows 2 minutes after starting use `TOTK_DUMP=7200` (Command Prompt: `set TOTK_DUMP=7200`; PowerShell: `$env:TOTK_DUMP="7200"`). The game writes a `dump` folder next to `spr-recomp.exe` when it reaches that frame (it pauses a moment). Zip the whole `dump` folder and attach it, or a link to it if it is too big for GitHub.
+4. **Which of the settings above change it** (same, gone or different, with a screenshot if different). For graphics glitches, `TOTK_NAN_GUARD=mark`, `TOTK_FEEDBACK_SNAP=0`, `TOTK_VEC_INDEX_FIX=0` and `TOTK_DEMOTE=0` are still useful to try one at a time.
+5. **If you can, a frame dump** of a frame with the glitch on screen: `TOTK_DUMP=7200` for a glitch about 2 minutes after starting (the game counts about 60 frames a second). Zip the `dump` folder written next to the game and attach it, or a link to it.
 
 Never attach game files, keys, your dump or anything from the setup's build folder: the log, screenshots and the `dump` folder are all that is needed.
 
-Everything from 0.2.5 (the log written when RecompLauncher starts the game) is in this release too.
+Everything from 0.2.6 (the GPU picked in the F1 menu kept by name, the gyro bias removed while the controller rests, the `romfs` folder found next to the game, HDR only when Windows has it on) is in this release too.
 
 ## Downloads
 
