@@ -67,6 +67,10 @@ int input_raiders_orbit(uint64_t camera, float degrees[2]);  // returns whether 
 // Rumble: SDL_RumbleGamepad on the open gamepad, low (heavy, left) and high (light, right) motor 0..65535 for ms
 // milliseconds. 1 if a gamepad with rumble took it. Callable from any thread.
 int input_rumble(uint16_t low, uint16_t high, uint32_t ms);
+// Update the rumble feedback sampled by SPR adaptive triggers without sending SDL rumble.
+void input_rumble_feedback(uint16_t low, uint16_t high, uint32_t ms);
+// Stops RenHDrum workers and releases controller resources before process exit.
+void input_shutdown(void);
 // Motor value for a normalised amplitude: pow(a, curve) * strength, saturated to 0..65535. Pure.
 uint16_t rumble_motor(float a, float curve, float strength);
 // TOTK_RUMBLE_TRIGGERS=1: input_rumble also drives the impulse triggers (Xbox) with the high motor's value.

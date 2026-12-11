@@ -367,7 +367,10 @@ def preflight(layout, options, dest, temp, rep):
         missing += [p for p in (layout.deps / 'include', layout.deps / 'lib') if not p.is_dir()]
     if os.name == 'nt':
         names = {p.name for p in layout.dlls}
-        if not {'SDL3.dll', 'libopus-0.dll'} <= names:
+        required_dlls = {'SDL3.dll', 'libopus-0.dll'}
+        if not layout.dev:
+            required_dlls.add('renhdrum.dll')
+        if not required_dlls <= names:
             raise InstallError('dkb.dlls_missing')
     if missing:
         raise InstallError('dkb.tools_missing', paths='; '.join(map(str, missing)))
