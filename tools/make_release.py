@@ -72,6 +72,8 @@ PINS = {
                    'fd5462b7f5d93b2ff981fcd3f9c7e427e47f3203c64ea91c27bcc444eebd74cd'),
     'sdl3-dll': (f'https://github.com/libsdl-org/SDL/releases/download/release-{SDL_VERSION}/SDL3-{SDL_VERSION}-win32-x64.zip',
                  '75c2c0fc74e7d1206aaedc22893a35887332f4f85f5c8b74fddc10d177985f2c'),
+    'renhdrum-dll': ('https://github.com/trzz1214/RenHDrum/releases/download/v0.7.2/renhdrum.dll',
+                     '07fc2ca91172016d467016a556bd40fe50c6a884dd3ac03801180534a037c63d'),
     'sdl3-devel': (f'https://github.com/libsdl-org/SDL/releases/download/release-{SDL_VERSION}/SDL3-devel-{SDL_VERSION}-mingw.tar.gz',
                    '049b9dd711e3fb3f8d84feb998dfec54a75e17cf539c4a80ff4d058d839771cf'),
     'ninja': ('https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip',
@@ -350,6 +352,7 @@ def build_bin(out):
     if sha256_file(dll) != SDL3_DLL_SHA256:
         sys.exit(f'{dll}: not the pinned SDL3.dll')
     shutil.copy2(dll, b / 'SDL3.dll')
+    shutil.copy2(fetch('renhdrum-dll'), b / 'renhdrum.dll')
     shutil.copy2(unpack('opus') / 'ucrt64' / 'bin' / 'libopus-0.dll', b / 'libopus-0.dll')
     shutil.copy2(unpack('ninja') / 'ninja.exe', b / 'ninja.exe')
 
@@ -385,6 +388,9 @@ def collect_licenses(out):
         (unpack('vulkan-loader') / 'ucrt64' / 'share' / 'licenses' / 'vulkan-loader' / 'LICENSE', 'vulkan-loader-LICENSE.txt'),
         (unpack('vma') / 'ucrt64' / 'share' / 'licenses' / 'VulkanMemoryAllocator' / 'LICENSE', 'vulkan-memory-allocator-LICENSE.txt'),
         (unpack('sdl3-dll') / 'LICENSE.txt', 'SDL3-LICENSE.txt'),
+        (ROOT / 'third_party' / 'renhdrum' / 'LICENSE-MIT', 'RenHDrum-LICENSE-MIT.txt'),
+        (ROOT / 'third_party' / 'renhdrum' / 'LICENSE-APACHE', 'RenHDrum-LICENSE-APACHE.txt'),
+        (ROOT / 'third_party' / 'renhdrum' / 'NOTICE', 'RenHDrum-NOTICE.txt'),
         (unpack('zstd') / 'ucrt64' / 'share' / 'licenses' / 'zstd' / 'LICENSE', 'zstd-LICENSE.txt'),
         (ROOT / 'runtime' / 'shaders' / 'ffx' / 'LICENSE.txt', 'FidelityFX-FSR-LICENSE.txt'),
     ]
@@ -523,6 +529,8 @@ def check_folder(out):
 
 def check_bundle(out):
     """The folder's own python runs the installer without game files and the window's selftest."""
+    if GAME == 'raiders' and not (out / 'bin' / 'renhdrum.dll').is_file():
+        sys.exit(f'{out / "bin" / "renhdrum.dll"}: missing from the Windows setup bundle')
     chk = MAIN_ROOT / 'build' / 'release-check' / 'bundle'
     shutil.rmtree(chk, ignore_errors=True)
     env = clean_env(out / 'python')
