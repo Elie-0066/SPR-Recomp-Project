@@ -15,6 +15,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from installer import bananza as b
+from installer import raiders
 from installer.events import Reporter
 from installer.guilogic import Catalog, Form
 from installer.layout import Layout
@@ -116,13 +117,13 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
             code = b.main(self.options)
         return code, [json.loads(line) for line in output.getvalue().splitlines()]
 
-    def host_warnings(self, **extra):
-        host = dict(x86_64_v3=True, loader=True, devices=[{'name': 'gpu', 'api': [1, 3, 0]}], **extra)
+    def host_warnings(self, check=b.Check, **extra):
+        host = {**dict(x86_64_v3=True, loader=True, devices=[{'name': 'gpu', 'api': [1, 3, 0]}]), **extra}
         out = io.StringIO()
         ctx = SimpleNamespace(temp=self.temp, layout=self.layout, reporter=Reporter(out=out))
         with patch.object(b, 'run_tool'), patch.object(b.subprocess, 'run',
                                                        return_value=SimpleNamespace(stdout=json.dumps(host), returncode=0)):
-            b.Check().host(ctx)   # a warning must not raise
+            check().host(ctx)   # a warning must not raise
         return [json.loads(line)['id'] for line in out.getvalue().splitlines() if json.loads(line)['type'] == 'warning']
 
     def test_low_commit_limit_warns_and_continues(self):
@@ -131,6 +132,14 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
     def test_enough_or_unknown_commit_limit_does_not_warn(self):
         self.assertEqual(self.host_warnings(commit_limit_gib=30.0), [])
         self.assertEqual(self.host_warnings(), [])
+
+    def test_cpu_without_avx2_installs_raiders_only(self):
+        old = dict(x86_64_v3=False, x86_64_v2=True)
+        self.assertEqual(self.host_warnings(check=raiders.Check, **old), ['warn.cpu_no_avx2'])
+        with self.assertRaises(b.InstallError):
+            self.host_warnings(**old)
+        with self.assertRaises(b.InstallError):
+            self.host_warnings(check=raiders.Check, x86_64_v3=False, x86_64_v2=False)
 
     def test_invalid_base_writes_nothing(self):
         (self.exefs / 'main').write_bytes(b'unsupported update')

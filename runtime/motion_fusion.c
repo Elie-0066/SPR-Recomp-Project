@@ -22,6 +22,13 @@
 // still found; a hand holding the controller trembles more than that and teaches nothing, and the slow turns of
 // aiming are not still. A bias above 0.2 rad/s (11 degrees a second) is no bias but a turn, and is not learnt. The bias
 // belongs to the controller: motion_bias_reset forgets it when the sensors come from another one.
+//
+// Gyro bias in the hand. A player who never lays the controller down never gives it that second of rest, so the tilt
+// kept drifting in long sessions. Gravity tells two of the three axes apart from a real turn: a bias keeps pushing the
+// orientation away from the measured down, always the same way, while a hand's own accelerations average out. The
+// correction that pulls the orientation back is therefore also integrated into the bias (Mahony's integral term, gain
+// BIAS_KI), only while the controller turns slowly and reads about 1 G. The rotation around gravity itself (the pan)
+// shows nothing this way; the recentre button resets it.
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -93,13 +100,17 @@ static void align_to(double R[3][3], const double acc[3]) {
     orthonormalize(R);
 }
 // Body-frame rate: R = R * exp([w] dt), the rate plus the gravity pull.
-static void integrate(double R[3][3], const double gyro[3], const double acc[3], double dt) {
+#define BIAS_KI 0.03    // per s^2; with the gain of 0.5 the pull is overdamped (0.03 < 0.5^2 / 4)
+#define BIAS_MAX 0.2    // rad/s, each axis
+static void integrate(double R[3][3], const double gyro[3], const double acc[3], double dt, double bias[3]) {
     double w[3] = {gyro[0], gyro[1], gyro[2]}, n = norm3(acc);
     if (fabs(n - 1) < 0.15) {   // not being accelerated: turn the estimated down toward the measured one
         const double kp = 0.5;
         double measured[3] = {acc[0] / n, acc[1] / n, acc[2] / n}, estimated[3] = {-R[2][0], -R[2][1], -R[2][2]}, e[3];
         cross3(measured, estimated, e);
         for (int j = 0; j < 3; j++) w[j] += kp * e[j];
+        if (fabs(n - 1) < 0.05 && norm3(gyro) < 0.6)
+            for (int j = 0; j < 3; j++) bias[j] = fmax(-BIAS_MAX, fmin(BIAS_MAX, bias[j] - BIAS_KI * e[j] * dt));
     }
     double rate = norm3(w), theta = rate * dt;
     if (theta < 1e-12) return;
@@ -170,7 +181,7 @@ void motion_feed(MotionFusion *m, const double acc[3], const double raw_gyro[3],
         align_to(m->R, acc);
         memset(m->angle, 0, sizeof m->angle);
         m->restart = 0;
-    } else integrate(m->R, gyro, acc, dt);
+    } else integrate(m->R, gyro, acc, dt, m->bias);
     MotionState *s = &m->ring[m->produced % MOTION_RING];
     *s = (MotionState){.delta_ns = (int64_t)(dt * 1e9), .sampling = (int64_t)m->produced + 1, .attributes = 1};
     for (int i = 0; i < 3; i++) {

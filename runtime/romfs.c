@@ -17,6 +17,11 @@
 // TOTK_ROMFS_MODS; unset or "0" = none. A missing path, a size or hash mismatch or a changed original stops the start.
 // An overlay file is opened when the game opens it; its identity (volume, file id, size, last write) is kept from the
 // start check, and an open that finds another file there stops the game.
+//
+// Mods: the folder mods next to romfs-index.bin, or TOTK_MODS (0: none), needs no manifest. Each folder in it is a mod
+// whose romfs folder, or the mod folder itself without one, holds files at their RomFS paths, as emulators and
+// consoles take them; mods/romfs is a mod too. Files replace the RomFS's and the overlays' own, or are added; of two
+// mods with the same file the later one in name order wins.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -294,6 +299,104 @@ bad:
 #undef BAD
 }
 
+// ---- mods
+typedef struct { char **name; uint8_t *kind; size_t n; } DirList;
+
+static int dir_list_add(const char *name, int kind, uint64_t size, void *ctx) {
+    (void)size;
+    DirList *l = ctx;
+    if (kind != PLAT_FS_DIR && kind != PLAT_FS_FILE) return 1;
+    l->name = realloc(l->name, (l->n + 1) * sizeof *l->name);
+    l->kind = realloc(l->kind, l->n + 1);
+    char *copy = strdup(name);
+    need(l->name && l->kind && copy, "mod folder list");
+    size_t at = l->n++;   // kept in name order: the order decides which of two mods wins
+    for (; at && strcmp(l->name[at - 1], copy) > 0; at--) l->name[at] = l->name[at - 1], l->kind[at] = l->kind[at - 1];
+    l->name[at] = copy, l->kind[at] = (uint8_t)kind;
+    return 1;
+}
+
+static void dir_list_free(DirList *l) {
+    for (size_t i = 0; i < l->n; i++) free(l->name[i]);
+    free(l->name);
+    free(l->kind);
+}
+
+static void mod_file(const char *file, const char *name) {
+    PlatFile *f = open_read(file);
+    if (!f || !romfs_path_valid_relative(name)) {
+        if (f) plat_file_close(f);
+        rt_log("mods: cannot use %s", file);
+        return;
+    }
+    Identity id = identity_of(f);
+    plat_file_close(f);
+    uint64_t i = lower(name);
+    if (i >= file_count || strcmp(entry_name(entry(i)), name)) i = ADDED;
+    char *copy = strdup(file), *rel = strdup(name);
+    need(copy && rel, "mod path copy");
+    for (size_t k = 0; k < noverlay; k++)
+        if (!strcmp(overlays[k].name, name)) {
+            rt_log("mods: %s takes the place of %s", file, overlays[k].path);
+            free(overlays[k].path);
+            free(overlays[k].name);
+            overlays[k] = (Overlay){i, id.size, copy, rel, id};
+            return;
+        }
+    if (noverlay == overlay_cap) {
+        overlay_cap = overlay_cap ? overlay_cap * 2 : 16;
+        overlays = realloc(overlays, overlay_cap * sizeof *overlays);
+        need(overlays != NULL, "overlay table");
+    }
+    overlays[noverlay++] = (Overlay){i, id.size, copy, rel, id};
+}
+
+// The files under dir, whose RomFS path is rel ("" at the mod's root). bare: the mod has no romfs folder, so what lies
+// at its root beside the RomFS's folders (a readme, a picture, an exefs patch) is not game data. Returns the files used.
+static size_t mod_walk(const char *dir, const char *rel, int bare, int depth) {
+    DirList l = {0};
+    size_t n = 0;
+    if (depth < 32) plat_fs_list(dir, dir_list_add, &l);
+    for (size_t i = 0; i < l.n; i++) {
+        char file[4200], name[2100];
+        if (snprintf(file, sizeof file, "%s/%s", dir, l.name[i]) >= (int)sizeof file ||
+            snprintf(name, sizeof name, "%s%s%s", rel, *rel ? "/" : "", l.name[i]) >= (int)sizeof name) continue;
+        if (l.kind[i] == PLAT_FS_DIR) {
+            if (!(bare && !*rel && !strcmp(l.name[i], "exefs"))) n += mod_walk(file, name, bare, depth + 1);
+        } else if (!(bare && !*rel)) {
+            mod_file(file, name);
+            n++;
+        }
+    }
+    dir_list_free(&l);
+    return n;
+}
+
+static void mods_load(void) {
+    char def[2100];
+    const char *dir = cfg_get("TOTK_MODS");
+    if (dir && !strcmp(dir, "0")) return;
+    if (!dir || !*dir) {
+        need(snprintf(def, sizeof def, "%s/mods", index_dir) < (int)sizeof def, "mods path");
+        dir = def;
+    }
+    if (!plat_dir_exists(dir)) return;
+    DirList l = {0};
+    plat_fs_list(dir, dir_list_add, &l);
+    for (size_t i = 0; i < l.n; i++) {
+        char mod[4200];
+        if (l.kind[i] != PLAT_FS_DIR || snprintf(mod, sizeof mod, "%s/%s", dir, l.name[i]) >= (int)sizeof mod - 8) continue;
+        size_t len = strlen(mod);
+        int own = !strcmp(l.name[i], "romfs");
+        if (!own) strcpy(mod + len, "/romfs");
+        int bare = !plat_dir_exists(mod);
+        if (bare) mod[len] = 0;
+        size_t before = noverlay, n = mod_walk(mod, "", bare, 0);
+        rt_log("mods: %s: %zu files (%zu new to the overlays)", mod, n, noverlay - before);
+    }
+    dir_list_free(&l);
+}
+
 static int overlay_order(const void *a, const void *b) {
     uint64_t x = ((const Overlay *)a)->index, y = ((const Overlay *)b)->index;
     return (x > y) - (x < y);
@@ -326,65 +429,81 @@ static void added_init(void) {
     rt_log("RomFS overlay: %zu files added to the RomFS", nadded);
 }
 
-// The HeapDef table a bigger game resolution needs (resolution.c): its texture heap and that heap's parent grow. The
-// base is an overlay that replaces the table (a mod's heap sizes stay), else the RomFS original; the grown table is
-// written to <profile>/resolution/ and served in the base's place.
-#define HEAPDEF "System/HeapSize/Product.Nin_NX_NVN.HeapDef.byml.zs"
-static void heapdef_overlay(void) {
-#ifdef ROMFS_DIRECTORY
-    return;   // TotK's table, read from the image; a loose RomFS has neither
-#endif
-    if (!res_heap_extra_kib()) return;
-    uint64_t i = lower(HEAPDEF);
-    if (i >= file_count || strcmp(entry_name(entry(i)), HEAPDEF)) {
-        rt_log("RomFS: %s missing; the game keeps its own resolution", HEAPDEF);
-        return;
+// Serves a rewritten copy of one RomFS file. The base is an overlay that replaces the file (a mod's own changes stay),
+// else the RomFS original; build makes the copy from it, or returns 0 to leave the file alone. The copy is written to
+// <profile>/resolution/<file name> and served in the base's place. Returns 1 when it is.
+static int rewrite_overlay(const char *name, int (*build)(const void *in, size_t n, void **out, size_t *out_n)) {
+    uint64_t i = lower(name);
+    if (i >= file_count || strcmp(entry_name(entry(i)), name)) {
+        rt_log("RomFS: %s missing; the game keeps its own resolution", name);
+        return 0;
     }
     Overlay *base = NULL;
     for (size_t k = 0; k < noverlay; k++)
         if (overlays[k].index == i) base = &overlays[k];
-    PlatFile *f = base ? open_read(base->path) : image;
     uint64_t off = base ? 0 : entry(i).offset, n = base ? base->size : entry(i).size;
+#ifdef ROMFS_DIRECTORY
+    char loose[2100];
+    need(snprintf(loose, sizeof loose, "%s/%s", image_file, name) < (int)sizeof loose, "rewritten file's path");
+    off = 0;
+    PlatFile *own = open_read(base ? base->path : loose), *f = own;
+#else
+    PlatFile *own = base ? open_read(base->path) : NULL, *f = base ? own : image;
+#endif
     void *in = n && n < (16u << 20) && f ? malloc((size_t)n) : NULL;
     int ok = in && read_at(f, in, (uint32_t)n, off) == (int64_t)n;
-    if (base && f) plat_file_close(f);
+    if (own) plat_file_close(own);
     void *out = NULL;
     size_t out_n = 0;
-    ok = ok && res_heapdef_build(in, (size_t)n, &out, &out_n);
+    ok = ok && build(in, (size_t)n, &out, &out_n);
     free(in);
-    if (!ok) return;
+    if (!ok) return 0;
     char dir[2100], file[2200];
+    const char *leaf = strrchr(name, '/');
     need(snprintf(dir, sizeof dir, "%s/resolution", rt_config()->profile) < (int)sizeof dir, "resolution path");
-    need(snprintf(file, sizeof file, "%s/Product.Nin_NX_NVN.HeapDef.byml.zs", dir) < (int)sizeof file, "resolution path");
+    need(snprintf(file, sizeof file, "%s/%s", dir, leaf ? leaf + 1 : name) < (int)sizeof file, "resolution path");
     plat_file_mkdir_p(dir);
     ok = plat_file_write(file, out, out_n);
     free(out);
     PlatFile *r = ok ? open_read(file) : NULL;
     if (!r) {
         rt_log("RomFS: cannot write %s; the game keeps its own resolution", file);
-        return;
+        return 0;
     }
     Identity id = identity_of(r);
     plat_file_close(r);
     char *copy = strdup(file);
     need(copy != NULL, "overlay path copy");
+    rt_log("RomFS overlay: %s (%zu bytes) replaces %s", file, out_n, base ? base->path : "the original");
     if (base) {
         free(base->path);
         base->path = copy;
         base->size = out_n;
         base->id = id;
-    } else {
-        if (noverlay == overlay_cap) {
-            overlay_cap = overlay_cap ? overlay_cap * 2 : 16;
-            overlays = realloc(overlays, overlay_cap * sizeof *overlays);
-            need(overlays != NULL, "overlay table");
-        }
-        char *rel = strdup(HEAPDEF);
-        need(rel != NULL, "overlay path copy");
-        overlays[noverlay++] = (Overlay){i, out_n, copy, rel, id};
+        return 1;
     }
-    rt_log("RomFS overlay: %s (%zu bytes, grown heaps) replaces %s", file, out_n, base ? "the mod's table" : "the original");
-    res_heapdef_served();
+    if (noverlay == overlay_cap) {
+        overlay_cap = overlay_cap ? overlay_cap * 2 : 16;
+        overlays = realloc(overlays, overlay_cap * sizeof *overlays);
+        need(overlays != NULL, "overlay table");
+    }
+    char *rel = strdup(name);
+    need(rel != NULL, "overlay path copy");
+    overlays[noverlay++] = (Overlay){i, out_n, copy, rel, id};
+    return 1;
+}
+
+// The HeapDef table a bigger game resolution needs (resolution.c): its texture heap and that heap's parent grow.
+#define HEAPDEF "System/HeapSize/Product.Nin_NX_NVN.HeapDef.byml.zs"
+static void heapdef_overlay(void) {
+#ifndef ROMFS_DIRECTORY   // TotK's table, read from the image; a loose RomFS has neither
+    if (res_heap_extra_kib() && rewrite_overlay(HEAPDEF, res_heapdef_build)) res_heapdef_served();
+#endif
+}
+
+// Splatoon Raiders' graphics settings with its upscaler off, for TOTK_RAIDERS_3D=full (resolution.c raiders_scene_build).
+static void raiders_scene_overlay(void) {
+    if (raiders_scene_full()) rewrite_overlay("Gyml/Default.game__gfx__parameter__ModuleParam.bgyml", raiders_scene_build);
 }
 
 static int xbox_prompts_ready;    // romfs-patches-xbox/manifest.tsv was next to romfs-index.bin at start
@@ -453,7 +572,9 @@ static void overlay_init(void) {
     const char *dirs[2] = {patches, cfg_get("TOTK_ROMFS_MODS")};
     for (int i = 0; i < 2; i++)
         if (dirs[i] && *dirs[i] && strcmp(dirs[i], "0")) overlay_load(dirs[i], 0);
+    mods_load();
     heapdef_overlay();
+    raiders_scene_overlay();
     added_init();
     if (noverlay) qsort(overlays, noverlay, sizeof *overlays, overlay_order);
     for (size_t k = 1; k < noverlay; k++)

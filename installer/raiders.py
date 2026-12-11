@@ -426,6 +426,8 @@ def run_tool(ctx, step, command, env=None, cwd=None, name=None):
 
 
 class Check(B.Check):
+    allow_v2 = True
+
     def run(self, ctx):
         disk = lambda path: next(p for p in (path, *path.parents) if p.exists())
         dest_disk, temp_disk = disk(ctx.dest), disk(ctx.temp)

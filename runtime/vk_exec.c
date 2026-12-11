@@ -207,6 +207,29 @@ static uint32_t standin_bpt(VkFormat f) {
     return 0;
 }
 
+// The buffer a stand-in's blocks go through to and from a level whose size is not a multiple of 4, made at its first
+// use. An image copy between the two counts the level's cut-off edge blocks in texels of one side only, and on AMD's
+// driver it went past the image. 0 when the image copy has to do it.
+static int bc_xbuf(BcStandIn *s) {
+    static int on = -1;
+    if (on < 0) on = rt_knob("BC_COPY_BUFFER", "1");
+    if (!on || !s->bpt || (s->lw % 4 == 0 && s->lh % 4 == 0)) return 0;
+    if (!s->xbuf) {
+        VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                                 .size = (VkDeviceSize)s->w * s->h * s->d * s->bpt,
+                                 .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                 .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
+        VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+        if (vmaCreateBuffer(vk_ctx()->vma, &bi, &ai, &s->xbuf, &s->xalloc, NULL) != VK_SUCCESS) {
+            s->xbuf = VK_NULL_HANDLE;
+            return 0;
+        }
+        rt_log("vk: BC render target level %ux%u is not a whole number of blocks: its stand-in goes back through a buffer "
+               "(TOTK_BC_COPY_BUFFER)", s->lw, s->lh);
+    }
+    return 1;
+}
+
 // The stand-in of level level of a 3D BC image for draws through view format fmt, made on first use; 0 when none can
 // be made (logged). Replay thread.
 static int bc_standin(const VkTexImage *img, uint32_t level, VkFormat fmt, BcStandIn *out) {
@@ -244,11 +267,22 @@ static int bc_standin(const VkTexImage *img, uint32_t level, VkFormat fmt, BcSta
     image_barrier(cb, s.img, VK_IMAGE_LAYOUT_UNDEFINED, s.d);
     memory_barrier(cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT,
                    VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
-    // texels of the compressed source; a 3D level's depth planes become layers, a 2D image's layers stay layers
-    VkImageCopy rg = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, is3d ? 1 : s.d},
-                      .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, s.d},
-                      .extent = {lw, lh, is3d ? s.d : 1}};
-    vkCmdCopyImage(cb, img->image, VK_IMAGE_LAYOUT_GENERAL, s.img, VK_IMAGE_LAYOUT_GENERAL, 1, &rg);
+    if (bc_xbuf(&s)) {   // rows of s.w blocks and layers of s.h rows, as bc_copy_buffer lays them out
+        VkBufferImageCopy in = {.bufferRowLength = s.w * 4, .bufferImageHeight = s.h * 4,
+                                .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, is3d ? 1 : s.d},
+                                .imageExtent = {lw, lh, is3d ? s.d : 1}};
+        vkCmdCopyImageToBuffer(cb, img->image, VK_IMAGE_LAYOUT_GENERAL, s.xbuf, 1, &in);
+        memory_barrier(cb, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT,
+                       VK_ACCESS_2_TRANSFER_READ_BIT);
+        VkBufferImageCopy out = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, s.d}, .imageExtent = {s.w, s.h, 1}};
+        vkCmdCopyBufferToImage(cb, s.xbuf, s.img, VK_IMAGE_LAYOUT_GENERAL, 1, &out);
+    } else {
+        // texels of the compressed source; a 3D level's depth planes become layers, a 2D image's layers stay layers
+        VkImageCopy rg = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, is3d ? 1 : s.d},
+                          .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, s.d},
+                          .extent = {lw, lh, is3d ? s.d : 1}};
+        vkCmdCopyImage(cb, img->image, VK_IMAGE_LAYOUT_GENERAL, s.img, VK_IMAGE_LAYOUT_GENERAL, 1, &rg);
+    }
     memory_barrier(cb, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                    VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
     vk_upload_end();
@@ -273,27 +307,11 @@ void vk_exec_bc_gone(VkImage image) {
     plat_mutex_unlock(&bcs_lock);
 }
 
-// At a pass end: the planes the pass drew into a stand-in go to its texture.
 // bc_copy_back of a level whose size is not a multiple of 4: the stand-in's layers into s->xbuf, then into the level
 // with its size in texels (a copy of a buffer into a compressed image may end at the level's edge inside a block).
 // 0 when the image copy has to do it. Called with bcs_lock held, after the barrier that makes the pass's writes visible.
 static int bc_copy_buffer(VkExec *ex, const VkExecTarget *t, BcStandIn *s) {
-    static int on = -1;
-    if (on < 0) on = rt_knob("BC_COPY_BUFFER", "1");
-    if (!on || !s->bpt || (s->lw % 4 == 0 && s->lh % 4 == 0)) return 0;
-    if (!s->xbuf) {
-        VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-                                 .size = (VkDeviceSize)s->w * s->h * s->d * s->bpt,
-                                 .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                                 .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
-        VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
-        if (vmaCreateBuffer(vk_ctx()->vma, &bi, &ai, &s->xbuf, &s->xalloc, NULL) != VK_SUCCESS) {
-            s->xbuf = VK_NULL_HANDLE;
-            return 0;
-        }
-        rt_log("vk: BC render target level %ux%u is not a whole number of blocks: its stand-in goes back through a buffer "
-               "(TOTK_BC_COPY_BUFFER)", s->lw, s->lh);
-    }
+    if (!bc_xbuf(s)) return 0;
     int is3d = s->is3d;
     VkBufferImageCopy out = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, t->base_layer, t->layers},
                              .imageExtent = {s->w, s->h, 1}};
@@ -313,6 +331,7 @@ static int bc_copy_buffer(VkExec *ex, const VkExecTarget *t, BcStandIn *s) {
     return 1;
 }
 
+// At a pass end: the planes the pass drew into a stand-in go to its texture.
 static void bc_copy_back(VkExec *ex, const VkExecTarget *t) {
     plat_mutex_lock(&bcs_lock);
     for (int i = 0; i < nbcs; i++) {

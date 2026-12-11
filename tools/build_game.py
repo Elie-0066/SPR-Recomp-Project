@@ -271,6 +271,45 @@ def write_if_changed(path, text):
     path.write_text(text, encoding='utf-8', newline='\n')   # Ninja and clang read UTF-8; paths may be non-ASCII
 
 
+OLD_MTIME = 10 * 365 * 86400   # 1980: below it, a file's time is the release archive's fixed one (make_release.py)
+
+
+def refresh_old_sources(runtime, out):
+    """Make Ninja see a changed source whose mtime says nothing. The release archives date every file 1980-01-01 (1970
+    on Linux), and an extraction that keeps the date leaves the runtime of a newer release older than the objects an
+    earlier one compiled in the same work folder: Ninja then rebuilt nothing but modules.c, so the executable carried
+    the new version number and the old code (SPR issue #49). Each such file whose content is not the one recorded in
+    <out>/obj/sources.json gets the current time; where the folder is read-only, the objects go instead."""
+    if not runtime.is_dir():
+        return
+    record = out / 'obj' / 'sources.json'
+    try:
+        known = json.loads(record.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        known = {}
+    found, changed = {}, []
+    for p in sorted(runtime.rglob('*')):
+        if not p.is_file():
+            continue
+        key, st = p.relative_to(runtime).as_posix(), p.stat()
+        old = st.st_mtime < OLD_MTIME + 86400 * 366
+        if not old and key not in known:
+            continue   # a checkout's own files: their times are right
+        found[key] = file_sha256(p)
+        if old and found[key] != known.get(key):
+            changed.append(p)
+    if not found:
+        return
+    if changed and (out / 'obj').is_dir():
+        try:
+            for p in changed:
+                os.utime(p)
+        except OSError:
+            shutil.rmtree(out / 'obj')
+        print(f'build_game: {len(changed)} runtime files differ from the last build in {out.name}')
+    write_if_changed(record, json.dumps(found, indent=1, sort_keys=True) + '\n')
+
+
 def copy_romfs_patches(version, out):
     """totk.exe loads romfs-patches beside romfs-index.bin (runtime/romfs.c overlay_init). tools/make_romfs_patches.py
     writes them into build/<version> only, so a build in another directory ran without the 60 fps overlay (the quick
@@ -941,6 +980,7 @@ def main():
     copy_romfs_patches(args.version, out)
     global RUNTIME
     RUNTIME = (args.runtime or RUNTIME).resolve()
+    refresh_old_sources(RUNTIME, out)
     stale = stale_shaders(RUNTIME)
     if stale:
         sys.exit(f'{stale[0]}: its SPIR-V header no longer matches; run python tools/build_shaders.py')
