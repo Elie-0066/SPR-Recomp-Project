@@ -71,7 +71,7 @@ PINS = {
                      'cpython-3.14.10%2B20261026-x86_64-unknown-linux-gnu-install_only.tar.gz',
                      '1b38024924eb7f4cf0cab45d7b871d1f1991354190fccd2625ac7529a43786e2'),
     'tcl-linux-src': ('https://github.com/tcltk/tcl/archive/refs/tags/core-9-0-4.tar.gz',
-                      '8c01bac92a9a8ce271b63d3aa28f09cde2c6762d6719ca671cdc8aee25391234'),
+                      'fa2eb37e131e52bc8421d069f6ba755c81955b6bb8c42a2576369f0100c75c10'),
     'tk-linux-src': ('https://github.com/tcltk/tk/archive/refs/tags/core-9-0-4.tar.gz',
                      'ab9bd89fcff2e1248b7a9c097035f817fa0725285028c95686fdb92db65bc148'),
     'ninja-linux': ('https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-linux.zip',

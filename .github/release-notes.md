@@ -1,4 +1,4 @@
-## v0.2.7: fixes for the AMD streaks and crashes, and for the Steam Deck and ROG Xbox Ally running out of memory
+## v0.3.0: 3D at full resolution, a mods folder, and gyro and AMD fixes
 
 # **Don't forget to follow me on X for news about the next releases: https://x.com/Lyriiiie**
 
@@ -7,25 +7,29 @@
 
 SPR Recomp: a static recompilation of *Splatoon Raiders* (Switch 2) to a native Windows and Linux executable with a Vulkan renderer. It is an experimental fork of DKB Recomp (itself built on TotK Recomp).
 
-## New in 0.2.7
+## New in 0.3.0
 
-Each entry says whether it is **tested** or **experimental**. Experimental means that the code is in, but the maintainer has no hardware or setup to confirm it: please report whether it works for you. **This release is mostly for AMD and handheld players: please tell us whether it fixes your problem, even if it does.**
+Each entry says whether it is **tested** or **experimental**. Experimental means that the code is in, but the maintainer has no hardware or setup to confirm it: please report whether it works for you.
 
-- **The Steam Deck and the ROG Xbox Ally no longer run out of memory when entering a run** (issues #56 and #58) - **experimental** (tested on Windows with the Linux memory mode forced on). On Linux, every block of memory the game made got a second copy that the GPU could read, about 3.3 GB by the time the hub was loaded, while the GPU had used 20 MB of it. On a handheld that left nothing for the rest: the Steam Deck lost its GPU loading the tutorial, and the Z2 Extreme froze on the loading screen and needed a hard reset. The copy is now made only when the GPU first uses the memory: about 180 MB instead of 3.8 GB on the same route.
-- **The streaks and white haze on AMD GPUs on Windows** (issues #2, #14, #29, #49) - **experimental**. The first zone draws some objects with vertices of 69 bytes, a size whose values do not start on a multiple of 4 bytes. AMD's driver reads those values wrongly, NVIDIA's reads them as the Switch does. On AMD's own Windows driver the game now copies those vertices into a layout AMD reads correctly before drawing them. Thanks to Eglantine's developers, who found the same cause in their emulator.
-- **The AMD crashes (device lost) in the hub and the first zone on Windows** (issues #28, #55, #59, #61) - **experimental**. Some small compressed pictures the game draws into (sizes that are not a multiple of 4 pixels, like 2x2 or 1x1) were copied back past the end of their image on AMD, which crashed the GPU. They now go back through a buffer of the right size.
+- **3D at full resolution, up to real 4K** (issues #21 and #54) - **tested** on an RTX 3050. The game draws its 3D at two thirds of the output and upscales it, as on Switch 2: 720p for 1080p, 1440p for 4K. *3D resolution: Full* (F1 menu, Graphics, after restart) draws it at the output's size. It is sharper and much heavier on the GPU, so it is off by default.
+- **Mods folder** (issue #34) - the files are loaded, **not tried with a real mod yet**. Put each mod in its own folder under `mods`, next to the game: `mods/<mod name>/romfs/...`. Mods that patch the game's code (`exefs`) do not work, and every mod must be made for update 65536.
+- **The gyro no longer drifts up or down while you hold the controller** - **experimental**. Until now the drift was only corrected while the controller lay still on a table.
+- **DualSense trigger vibration follows the rumble strength** (issue #62) - **experimental**.
+- **Setup on processors without AVX2** (issue #66) - **experimental**. The setup no longer refuses them; the game needs SSE4.2 and runs more slowly.
+- **Another fix for the AMD crashes and coloured squares** (issue #28) - **experimental**. 0.2.7 fixed how small compressed pictures were copied back; this version also fixes how they are copied in.
+- **An update installed over an older version is really rebuilt** - **tested** by an automatic test. The setup could keep the old game code under the new version number.
 
-**Not fixed yet:** the Switch 2 Pro Controller over Bluetooth (issue #45) and the flickering foliage on Intel Arc (issue #37). The fixes above are untested on real AMD hardware: if a problem stays, see below.
+**Not fixed yet:** the game runs in slow motion below 60 fps (issue #68; lowering the resolution is the way around it), the green picture on RX 580 cards (issue #65), the freezes on the Z2 Extreme and other AMD crashes (issues #56 and #64), the Switch 2 Pro Controller over Bluetooth (issue #45) and the flickering foliage on Intel Arc (issue #37).
 
 ## If a problem stays or a new one shows: what to send
 
-All three fixes can be turned off one by one, which tells right away whether one of them is the cause. Start the game from the install folder (with RecompLauncher: the `game` folder inside the launcher's install folder), adding **one** of these at a time:
+The AMD and Linux memory fixes of 0.2.7 can be turned off one by one, which tells right away whether one of them is the cause. Start the game from the install folder (with RecompLauncher: the `game` folder inside the launcher's install folder), adding **one** of these at a time:
 
 | Setting | What it does | Default |
 |---|---|---|
 | `TOTK_POOL_LAZY=0` | Makes the GPU copy of the game's memory at once, as in 0.2.6 (Linux memory fix off) | on |
 | `TOTK_VERTEX_REPACK=0` / `=1` | Turns the vertex copy off, or on where it is off by default (Linux and NVIDIA) | on with AMD's Windows driver only |
-| `TOTK_BC_COPY_BUFFER=0` | Copies the small compressed pictures back as in 0.2.6 (crash fix off) | on |
+| `TOTK_BC_COPY_BUFFER=0` | Copies the small compressed pictures as in 0.2.6 (crash fix off) | on |
 
 - Windows (Command Prompt): `set TOTK_VERTEX_REPACK=0` then `spr-recomp.exe --boot`
 - Windows (PowerShell): `$env:TOTK_VERTEX_REPACK="0"; .\spr-recomp.exe --boot`
@@ -58,7 +62,7 @@ Close the window or the terminal between two tries so a setting does not stay on
 
 Never attach game files, keys, your dump or anything from the setup's build folder: the log, screenshots and the `dump` folder are all that is needed.
 
-Everything from 0.2.6 (the GPU picked in the F1 menu kept by name, the gyro bias removed while the controller rests, the `romfs` folder found next to the game, HDR only when Windows has it on) is in this release too.
+Everything from 0.2.7 (the AMD vertex fix, the Linux memory fix) and 0.2.6 (the GPU picked in the F1 menu kept by name, the gyro bias removed while the controller rests, the `romfs` folder found next to the game, HDR only when Windows has it on) is in this release too.
 
 ## Downloads
 
@@ -78,7 +82,7 @@ Both hold the same setup, which builds the game on your machine; neither holds g
 - The title, the opening cutscene, the character creator, the hub and the first gameplay zone render and play at about 60 fps on an RTX 3050, with the player's body drawn.
 - The game's neural-network upscaler is stood in for by FSR 1 EASU.
 - Resolution (F1 menu, Graphics, after restart): 1080p, 1440p or 4K docked; handheld renders 1280x720 at 1080p and 1920x1080 above. The higher modes are the game's own and have not been played through whole missions yet.
-- The settings that act on Bananza patch sets (render scale, ultrawide, real-time frame timing) are hidden in the Raiders menu: the build has no patch sets.
+- The settings that act on Bananza patch sets (render scale, real-time frame timing) are hidden in the Raiders menu: the build has no patch sets.
 
 ## Requirements
 

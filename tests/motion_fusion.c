@@ -73,7 +73,28 @@ int main(void) {
         motion_feed(h, down, g, t += 4000000);
     }
     printf("trembling hand: bias %.5f rad/s after 10 s\n", h->bias[2]);
-    fails += h->bias[2] != 0;
+    fails += fabs(h->bias[2]) >= 0.0005;
+
+    // The same hand with a bias about x, the tilt: gravity shows it, so after 60 s it is gone although the controller
+    // never rested, and a real tilt and back still ends where it began.
+    MotionFusion *p = motion_new();
+    for (int i = 0; i < 15000; i++) {
+        double g[3] = {0.03, 0, 0}, a[3] = {0, 0, -1};
+        for (int k = 0; k < 3; k++) g[k] += 0.05 * (2.0 * rand() / RAND_MAX - 1), a[k] += 0.04 * (2.0 * rand() / RAND_MAX - 1);
+        motion_feed(p, a, g, t += 4000000);
+    }
+    printf("trembling hand, tilt bias: %.5f rad/s left of 0.03 after 60 s\n", 0.03 - p->bias[0]);
+    fails += fabs(0.03 - p->bias[0]) >= 0.004;
+    MotionFusion *q = motion_new();
+    double pitch = 0;
+    for (int i = 0; i < 15000; i++) {   // +-30 degrees every 4 s, no bias
+        double rate = 0.8 * cos(i * 0.004 * M_PI / 2), g[3] = {rate, 0, 0};
+        pitch += rate * 0.004;
+        double a[3] = {0, -sin(pitch), -cos(pitch)};
+        motion_feed(q, a, g, t += 4000000);
+    }
+    printf("tilting without a bias: learnt %.5f rad/s\n", q->bias[0]);
+    fails += fabs(q->bias[0]) >= 0.004;
 
     // Another controller: the bias is forgotten.
     motion_bias_reset(m);

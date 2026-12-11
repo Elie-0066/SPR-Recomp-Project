@@ -807,6 +807,8 @@ static void tab_screen(float scale) {
         static const char *const vals[] = {"1080p", "1440p", "2160p"};
         static const char *const names[] = {"1080p", "1440p", "4K (2160p)"};
         opt_choice_list("TOTK_RAIDERS_RES", UI_MENU_RAIDERS_RES, vals, names, 3, UI_MENU_RAIDERS_RES_DESC);
+        static const UiTextId scene[] = {UI_MENU_RAIDERS_3D_GAME, UI_MENU_RAIDERS_3D_FULL};
+        opt_choice("TOTK_RAIDERS_3D", UI_MENU_RAIDERS_3D, scene, 2, UI_MENU_RAIDERS_3D_DESC);
         // resolution.c raiders_wide_init: a wide output in the game's own resolution table, the cameras widened
         static const char *const wide_vals[] = {"off", "21:9", "3440x1440", "3840x1600", "3840x1620", "32:9", "3840x1080"};
         const char *wide_names[] = {menu_text(UI_MENU_OFF), "21:9 (2560 x 1080)", "21:9 (3440 x 1440)",

@@ -324,6 +324,126 @@ int res_sizes(unsigned out[2], unsigned scene[2]) {
     return 1;
 }
 
+// ---- Splatoon Raiders' 3D at the output's size (TOTK_RAIDERS_3D: game, the default, or full)
+// The game draws its 3D at two thirds of the output (1280x720 for 1920x1080, 2560x1440 for 3840x2160) and its upscaler
+// network brings it to the output. Its graphics settings file, Gyml/Default.game__gfx__parameter__ModuleParam.bgyml,
+// has a ResolutionSetting whose EnableNdsr turns the upscaler off, and the game then draws its 3D at the output's size
+// with its own SMAA. The shipped file leaves the key out (it is on by default), so the key is added: the BYML's sorted
+// key table is written again at the end of the file with it, every hash entry's key index past it moves up by one, and
+// ResolutionSetting is written again with the new entry.
+int raiders_scene_full(void) {
+    return !strcmp(rt_game_target, "raiders") && !strcmp(cfg_value("TOTK_RAIDERS_3D"), "full");
+}
+
+enum { RSB_NODES = 256 };
+typedef struct { uint32_t at[RSB_NODES]; int n; } ByNodes;
+
+// Adds 1 to every key index >= first in the hash nodes under `node`, each once (a node can be shared). 0 on a node out of bounds.
+static int byml_shift_keys(Byml *b, uint32_t node, uint32_t first, ByNodes *seen) {
+    uint32_t head;
+    for (int i = 0; i < seen->n; i++)
+        if (seen->at[i] == node) return 1;
+    if (seen->n == RSB_NODES || !u32_at(b, node, &head)) return 0;
+    seen->at[seen->n++] = node;
+    uint32_t count = head >> 8, hash = (head & 0xff) == 0xc1;
+    if (!hash && (head & 0xff) != 0xc0) return 0;
+    size_t vals = (size_t)node + 4 + (hash ? 0 : ((size_t)count + 3) & ~(size_t)3);
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t e, v;
+        uint8_t type;
+        if (!u32_at(b, hash ? vals + 8 * (size_t)i + 4 : vals + 4 * (size_t)i, &v)) return 0;
+        if (hash) {
+            u32_at(b, vals + 8 * (size_t)i, &e);
+            type = (uint8_t)(e >> 24);
+            if ((e & 0xffffff) >= first) e++;
+            memcpy(b->p + vals + 8 * (size_t)i, &e, 4);
+        } else {
+            type = b->p[(size_t)node + 4 + i];
+        }
+        if ((type == 0xc0 || type == 0xc1) && !byml_shift_keys(b, v, first, seen)) return 0;
+    }
+    return 1;
+}
+
+int raiders_scene_build(const void *in, size_t n, void **out, size_t *out_n) {
+    static const char key[] = "EnableNdsr";
+    uint32_t root, set = 0, head, shead;
+    size_t set_at;
+    *out = NULL;
+    if (n < 16 || n > (1u << 20) || memcmp(in, "YB", 2)) goto unknown;
+    Byml b = {malloc(2 * n + 4096), n, 0};   // room for the key table and the node again
+    if (!b.p) return 0;
+    memcpy(b.p, in, n);
+    if (!u32_at(&b, 4, &b.keys) || !u32_at(&b, 12, &root) || !u32_at(&b, b.keys, &head) || (head & 0xff) != 0xc2 ||
+        !(set_at = field(&b, root, "ResolutionSetting", 0xc1)) || !u32_at(&b, set_at, &set) || !u32_at(&b, set, &shead))
+        goto bad;
+    size_t own = field(&b, set, key, 0xd0);
+    if (own) {   // a mod's file has the key already
+        memset(b.p + own, 0, 4);
+        *out = b.p, *out_n = n;
+        return 1;
+    }
+    uint32_t count = head >> 8, first = 0, entries = shead >> 8;
+    for (uint32_t k = 0; k < count; k++) {
+        const char *s = key_name(&b, k);
+        if (!s || !strcmp(s, key)) goto bad;
+        if (strcmp(s, key) < 0) first = k + 1;
+    }
+    ByNodes seen = {.n = 0};
+    if (!byml_shift_keys(&b, root, first, &seen)) goto bad;
+    size_t at = (n + 3) & ~(size_t)3;
+    memset(b.p + n, 0, at - n);
+    // The key table: head, count + 2 offsets from its start (the last is its end), the strings
+    size_t tab = at, str = 4 + 4 * ((size_t)count + 2);
+    uint32_t w = 0xc2 | (count + 1) << 8;
+    memcpy(b.p + tab, &w, 4);
+    for (uint32_t k = 0; k <= count; k++) {
+        const char *s = k == first ? key : key_name(&b, k < first ? k : k - 1);
+        size_t len = strlen(s) + 1;
+        if (tab + str + len + 64 + 8 * (size_t)entries > 2 * n + 4096) goto bad;
+        memcpy(b.p + tab + str, s, len);
+        w = (uint32_t)str;
+        memcpy(b.p + tab + 4 + 4 * (size_t)k, &w, 4);
+        str += len;
+    }
+    w = (uint32_t)str;
+    memcpy(b.p + tab + 4 + 4 * ((size_t)count + 1), &w, 4);
+    at = (tab + str + 3) & ~(size_t)3;
+    memset(b.p + tab + str, 0, at - tab - str);
+    // ResolutionSetting with its entries in key order
+    size_t node = at;
+    w = 0xc1 | (entries + 1) << 8;
+    memcpy(b.p + at, &w, 4);
+    at += 4;
+    int put = 0;
+    for (uint32_t i = 0; i <= entries; i++) {
+        uint32_t e[2] = {0, 0};
+        if (i < entries) memcpy(e, b.p + set + 4 + 8 * (size_t)i, 8);
+        if (!put && (i == entries || (e[0] & 0xffffff) > first)) {
+            uint32_t add[2] = {first | 0xd0u << 24, 0};
+            memcpy(b.p + at, add, 8);
+            at += 8;
+            put = 1;
+        }
+        if (i < entries) {
+            memcpy(b.p + at, e, 8);
+            at += 8;
+        }
+    }
+    w = (uint32_t)tab;
+    memcpy(b.p + 4, &w, 4);
+    w = (uint32_t)node;
+    memcpy(b.p + set_at, &w, 4);
+    *out = b.p, *out_n = at;
+    rt_log("raiders 3d: drawn at the output's size, the game's upscaler is off");
+    return 1;
+bad:
+    free(b.p);
+unknown:
+    rt_log("raiders 3d: the graphics settings file is not the one this code knows; the game keeps its upscaler");
+    return 0;
+}
+
 // ---- Splatoon Raiders ultrawide (TOTK_RAIDERS_WIDE: off, 21:9 = 2560x1080, 32:9 = 3072x864, or 3440x1440,
 // 3840x1600, 3840x1620 (the shape of a 5120x2160 screen), 3840x1080)
 // The graphics module's resolution update (main+34eb2c0) takes the size the display mode asks for (3840x2160 docked,

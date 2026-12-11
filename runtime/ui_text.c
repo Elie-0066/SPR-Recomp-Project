@@ -81,6 +81,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_RAIDERS_RES_DESC] = "The output the game renders for, as a Switch 2 on a TV of that resolution: docked "
                                  "1920 x 1080, 2560 x 1440 or 3840 x 2160; handheld 1280 x 720 at 1080p and "
                                  "1920 x 1080 above. Higher needs more video memory and GPU time.",
+    [UI_MENU_RAIDERS_3D] = "3D resolution",
+    [UI_MENU_RAIDERS_3D_DESC] = "Console: the 3D is drawn at two thirds of the output and upscaled, as on Switch 2. "
+                                "Full: it is drawn at the output's size, sharper and much heavier on the GPU.",
+    [UI_MENU_RAIDERS_3D_GAME] = "Console (2/3)", [UI_MENU_RAIDERS_3D_FULL] = "Full",
     [UI_MENU_RAIDERS_WIDE] = "Ultrawide",
     [UI_MENU_RAIDERS_WIDE_DESC] = "Widens the picture and the camera's view for a 21:9 or 32:9 screen: the game "
                                   "renders 2560 x 1080 to 3840 x 1620 (21:9) or 3072 x 864 to 3840 x 1080 (32:9) and "
@@ -420,6 +424,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_RAIDERS_RES_DESC] = "Вывод, под который рисует игра, как Switch 2 на телевизоре с таким разрешением: в "
                                  "док-станции 1920 × 1080, 2560 × 1440 или 3840 × 2160; в портативном режиме 1280 × 720 "
                                  "при 1080p и 1920 × 1080 выше. Чем выше, тем больше видеопамяти и времени GPU.",
+    [UI_MENU_RAIDERS_3D] = "Разрешение 3D",
+    [UI_MENU_RAIDERS_3D_DESC] = "Как на консоли: 3D рисуется в две трети вывода и увеличивается, как на Switch 2. "
+                                "Полное: рисуется в размер вывода; чётче, но намного тяжелее для GPU.",
+    [UI_MENU_RAIDERS_3D_GAME] = "Как на консоли (2/3)", [UI_MENU_RAIDERS_3D_FULL] = "Полное",
     [UI_MENU_RAIDERS_WIDE] = "Ультраширокий экран",
     [UI_MENU_RAIDERS_WIDE_DESC] = "Расширяет изображение и обзор камеры для экрана 21:9 или 32:9: игра рисует от 2560 "
                                   "× 1080 до 3840 × 1620 (21:9) или от 3072 × 864 до 3840 × 1080 (32:9), а окно или "
@@ -757,6 +765,10 @@ static const char *const text_ko[UI_TEXT_COUNT] = {
     [UI_MENU_RAIDERS_RES_DESC] = "게임이 렌더링하는 출력으로, 해당 해상도의 TV에 연결된 Switch 2와 같습니다. TV 모드는 "
                                  "1920 x 1080, 2560 x 1440 또는 3840 x 2160, 휴대 모드는 1080p에서 1280 x 720, 그 이상에서 "
                                  "1920 x 1080입니다. 높을수록 비디오 메모리와 GPU 시간이 더 필요합니다.",
+    [UI_MENU_RAIDERS_3D] = "3D 해상도",
+    [UI_MENU_RAIDERS_3D_DESC] = "콘솔: Switch 2처럼 3D를 출력의 2/3 크기로 그린 뒤 확대합니다. 전체: 출력 크기로 그려 더 선명하지만 "
+                                "GPU 부담이 훨씬 큽니다.",
+    [UI_MENU_RAIDERS_3D_GAME] = "콘솔 (2/3)", [UI_MENU_RAIDERS_3D_FULL] = "전체",
     [UI_MENU_RAIDERS_WIDE] = "울트라와이드",
     [UI_MENU_RAIDERS_WIDE_DESC] = "21:9 또는 32:9 화면에 맞게 화면과 카메라 시야를 넓힙니다. 게임은 2560 x 1080~3840 x 1620(21:9) 또는 3072 x "
                                   "864~3840 x 1080(32:9)로 렌더링하고 창이나 화면이 이를 확대/축소합니다. 큰 크기일수록 GPU 부담이 커집니다. HUD는 가운데 "

@@ -484,6 +484,7 @@ def run_tool(ctx, step, command, env=None, cwd=None, name=None):
 
 class Check(Step):
     id, always = 'check', True
+    allow_v2 = False   # whether a CPU with only x86-64-v2 can compile and run the game
 
     def run(self, ctx):
         disk = lambda path: next(p for p in (path, *path.parents) if p.exists())
@@ -517,8 +518,12 @@ class Check(Step):
             host = json.loads(result.stdout)
         except ValueError:
             raise InstallError('check.host_probe_failed', code=result.returncode) from None
+        ctx.host = host   # raiders.py march
         if not host['x86_64_v3']:
-            raise InstallError('check.cpu_no_avx2')
+            # Raiders compiles for x86-64-v2 on a CPU without AVX2 (raiders.py march; SPR issues #51 and #66)
+            if not (self.allow_v2 and host.get('x86_64_v2')):
+                raise InstallError('check.cpu_no_avx2')
+            ctx.reporter.warning('warn.cpu_no_avx2')
         if not host['loader']:
             raise InstallError('check.vulkan_missing')
         if not any(tuple(d['api'][:2]) >= (1, 3) for d in host['devices']):

@@ -718,12 +718,16 @@ static void ds5_exit(void) {
 static void ds5_triggers(void) {
     static unsigned seen = ~0u;
     static int level;   // 0 off, 1 light, 2 strong
+    static float strength;
     static uint64_t sent_at;
     static int logged_level = -1;
     if (cfg_version() != seen) {
         seen = cfg_version();
         const char *v = cfg_value("TOTK_ADAPTIVE_TRIGGERS");
         level = !strcmp(v, "strong") ? 2 : !strcmp(v, "light") ? 1 : 0;
+        // The buzz follows the vibration strength: full at the default and above, none at 0 (SPR issue #62)
+        double s = cfg_double("TOTK_RUMBLE_STRENGTH") / 130;
+        strength = (float)(s < 0 ? 0 : s > 1 ? 1 : s);
     }
     if (logged_level != level) {
         logged_level = level;
@@ -735,10 +739,10 @@ static void ds5_triggers(void) {
     if (!rh_adaptive_triggers_active(pad)) ds5_release_bridge(pad);
 #endif
     int amp = 0;
-    if (level && SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > TRIGGER_ON) {
+    if (level && strength > 0 && SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > TRIGGER_ON) {
         uint64_t now = plat_now_ns();
         float kick = now < rumble_until ? (rumble_lo > rumble_hi ? rumble_lo : rumble_hi) / 65535.0f : 0;
-        float base = level == 2 ? 70 : 35, top = level == 2 ? 255 : 150;
+        float base = (level == 2 ? 70 : 35) * strength, top = level == 2 ? 255 : 150;
         amp = (int)(base + (top - base) * kick + 0.5f);
         amp = (amp + 8) & ~15;   // steps of 16: a slowly changing rumble does not resend every read
         if (amp < 16) amp = 16;

@@ -185,7 +185,18 @@ Each one cost a session; they are listed so the next one does not repeat the sea
   4K presents 3840x2160 at 47 fps on the RTX 3050, handheld above 1080p presents 1920x1080. Not yet run through a
   mission at 4K. Not live: the game reacts to the graphics-scale notification (`main+3e91528`, message 0x12c), which
   the host does not send yet. `Gyml/Default.game__gfx__parameter__ModuleParam.bgyml`'s `ResolutionSetting` does not
-  set the resolution: the game kept 1280x720 handheld with its `Handheld` values at 1440.
+  set the resolution: the game kept 1280x720 handheld with its `Handheld` values at 1440. Its `EnableNdsr`, absent
+  from the shipped file and on by default, does turn the upscaler off: the 3D is then drawn at the output's size
+  (`raiders_3d = full`, the *3D resolution* row; `resolution.c` `raiders_scene_build` adds the key, and `romfs.c`
+  `raiders_scene_overlay` serves the file). `NdsrInputResolution = 1080` there changed nothing. On an RTX 3050 the hub
+  runs at about 60 fps at 1080p and 45 at 4K with it.
+- **Game speed below 60 fps (not fixed).** The frame object (x19 at `main+0x31b90a8`) holds a target rate at `+0x2b0`,
+  fixed at 60 (`+0x2b8`), from which the game takes its step, 60 / rate (float at `main+0x4d24ef0`). Writing the real
+  frame rate there keeps walking and animations at the clock's speed but breaks the physics: at 30 the held jump rises
+  about twice as high, its gravity being per frame, and shots fly too far. A fix has to run the game's logic at 60
+  steps a second, not lengthen the step.
+- **Mods** (`mods` next to `romfs-index.bin`, or `TOTK_MODS`; 0 turns them off): `romfs.c` `mods_load` adds each
+  `mods/<mod>/romfs` to the RomFS overlays without a manifest; of two mods' files, the later folder name wins.
 
 - **Ultrawide** (`raiders_wide`, the *Ultrawide* row of the F1 menu's picture group: off, 21:9 = 2560x1080,
   32:9 = 3072x864). The output size is set by `main+34eb2c0`: the size the display mode asks for (3840x2160 docked,
