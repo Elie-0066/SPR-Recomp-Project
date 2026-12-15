@@ -192,13 +192,18 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                 "labelled on an Xbox controller (cross on a PlayStation controller). Automatic picks "
                                 "Nintendo for controllers with Nintendo labels and Xbox for the others. Xbox prompts: "
                                 "A is the right one as with Nintendo, and the game shows the Xbox labels (B for A, A "
-                                "for B, Y for X, X for Y); the prompts change after a restart. The letters are part of the "
+                                "for B, Y for X, X for Y). PC prompts: the controller works as with Automatic, and the "
+                                "game shows the keys and mouse buttons that press each button. The prompts change after "
+                                "a restart. The letters are part of the "
                                  "game's files, so a button you remap in Controls keeps the old letter on screen.",
     [UI_MENU_PAD_LAYOUT_AUTO] = "Automatic", [UI_MENU_PAD_LAYOUT_NINTENDO] = "Nintendo (A right)",
     [UI_MENU_PAD_LAYOUT_XBOX] = "Xbox (A bottom)", [UI_MENU_PAD_LAYOUT_XBOX_PROMPTS] = "Xbox prompts (A right)",
+    [UI_MENU_PAD_LAYOUT_PC_PROMPTS] = "PC prompts (keyboard and mouse)",
     [UI_MENU_PAD_LAYOUT_IN_USE] = "in use: %s",
     [UI_MENU_PAD_LAYOUT_PROMPTS_MISSING] = "prompt files missing: run the setup again",
     [UI_MENU_PAD_LAYOUT_PROMPTS_RESTART] = "prompts change after restart",
+    [UI_MENU_PAD_LAYOUT_PROMPTS_REDRAW_FAILED] = "could not draw the prompts for the changed keys: run the setup again",
+    [UI_MENU_PAD_LAYOUT_PROMPTS_PREPARING] = "prompt files being made in the background; used at the next start",
     [UI_MENU_STICK_DEADZONE] = "Stick dead zone",
     [UI_MENU_STICK_DEADZONE_DESC] = "How far a gamepad stick moves before the game sees it. Raise it if the character or the camera moves on its own.",
     [UI_MENU_CAMERA_SENS_X] = "Camera horizontal sensitivity",
@@ -534,14 +539,19 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                 "подписано на контроллере Xbox (крест на контроллере PlayStation). Автоматически: "
                                 "Nintendo для контроллеров с подписями Nintendo, Xbox для остальных. Подсказки Xbox: "
                                 "A справа, как в Nintendo, а игра показывает надписи Xbox (B вместо A, A вместо B, Y "
-                                "вместо X, X вместо Y); подсказки меняются после перезапуска. Буквы записаны в файлах "
+                                "вместо X, X вместо Y). Подсказки ПК: контроллер работает как в режиме «Автоматически», "
+                                "а игра показывает клавиши и кнопки мыши, которые нажимают каждую кнопку. Подсказки "
+                                "меняются после перезапуска. Буквы записаны в файлах "
                                  "игры, поэтому у кнопки, переназначенной на вкладке управления, на экране остаётся "
                                  "прежняя буква.",
     [UI_MENU_PAD_LAYOUT_AUTO] = "Автоматически", [UI_MENU_PAD_LAYOUT_NINTENDO] = "Nintendo (A справа)",
     [UI_MENU_PAD_LAYOUT_XBOX] = "Xbox (A снизу)", [UI_MENU_PAD_LAYOUT_XBOX_PROMPTS] = "Подсказки Xbox (A справа)",
+    [UI_MENU_PAD_LAYOUT_PC_PROMPTS] = "Подсказки ПК (клавиатура и мышь)",
     [UI_MENU_PAD_LAYOUT_IN_USE] = "сейчас: %s",
     [UI_MENU_PAD_LAYOUT_PROMPTS_MISSING] = "нет файлов подсказок: запустите установку снова",
     [UI_MENU_PAD_LAYOUT_PROMPTS_RESTART] = "подсказки сменятся после перезапуска",
+    [UI_MENU_PAD_LAYOUT_PROMPTS_REDRAW_FAILED] = "не удалось перерисовать подсказки под новые клавиши: запустите установку снова",
+    [UI_MENU_PAD_LAYOUT_PROMPTS_PREPARING] = "файлы подсказок создаются в фоне; будут использованы при следующем запуске",
     [UI_MENU_STICK_DEADZONE] = "Мёртвая зона стиков",
     [UI_MENU_STICK_DEADZONE_DESC] = "Насколько нужно отклонить стик геймпада, чтобы игра это заметила. Увеличьте, если персонаж или камера двигаются сами.",
     [UI_MENU_CAMERA_SENS_X] = "Чувствительность камеры по горизонтали",
@@ -867,13 +877,17 @@ static const char *const text_ko[UI_TEXT_COUNT] = {
     [UI_MENU_PAD_LAYOUT_DESC] = "어느 버튼이 A인지 정합니다. Nintendo: Switch처럼 오른쪽 버튼. Xbox: Xbox 컨트롤러 표기처럼 "
                                 "아래쪽 버튼(PlayStation 컨트롤러의 X). 자동은 Nintendo 표기 컨트롤러에는 Nintendo를, 그 밖에는 "
                                 "Xbox를 선택합니다. Xbox 표시: A는 Nintendo처럼 오른쪽 버튼이고, 게임이 Xbox 표기를 보여 줍니다"
-                                "(A 대신 B, B 대신 A, X 대신 Y, Y 대신 X). 표시는 재시작 후 바뀝니다. 글자는 게임 파일의 "
+                                "(A 대신 B, B 대신 A, X 대신 Y, Y 대신 X). PC 표시: 컨트롤러는 자동과 같이 동작하고, 게임이 "
+                                "각 버튼을 누르는 키와 마우스 버튼을 보여 줍니다. 표시는 재시작 후 바뀝니다. 글자는 게임 파일의 "
                                 "일부이므로 조작에서 다시 지정한 버튼은 화면에 이전 글자로 표시됩니다.",
     [UI_MENU_PAD_LAYOUT_AUTO] = "자동", [UI_MENU_PAD_LAYOUT_NINTENDO] = "Nintendo (A 오른쪽)",
     [UI_MENU_PAD_LAYOUT_XBOX] = "Xbox (A 아래쪽)", [UI_MENU_PAD_LAYOUT_XBOX_PROMPTS] = "Xbox 표시 (A 오른쪽)",
+    [UI_MENU_PAD_LAYOUT_PC_PROMPTS] = "PC 표시 (키보드와 마우스)",
     [UI_MENU_PAD_LAYOUT_IN_USE] = "사용 중: %s",
     [UI_MENU_PAD_LAYOUT_PROMPTS_MISSING] = "버튼 표시 파일 없음: 설치를 다시 실행하세요",
     [UI_MENU_PAD_LAYOUT_PROMPTS_RESTART] = "버튼 표시는 재시작 후 바뀝니다",
+    [UI_MENU_PAD_LAYOUT_PROMPTS_REDRAW_FAILED] = "바뀐 키로 버튼 표시를 다시 그리지 못했습니다: 설치를 다시 실행하세요",
+    [UI_MENU_PAD_LAYOUT_PROMPTS_PREPARING] = "버튼 표시 파일을 백그라운드에서 만드는 중; 다음 시작 때 사용됩니다",
     [UI_MENU_STICK_DEADZONE] = "스틱 데드존",
     [UI_MENU_STICK_DEADZONE_DESC] = "게임이 인식하기 전까지 게임패드 스틱이 움직여야 하는 거리입니다. 캐릭터나 카메라가 저절로 움직이면 높이세요.",
     [UI_MENU_CAMERA_SENS_X] = "카메라 가로 감도",

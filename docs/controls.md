@@ -32,18 +32,19 @@ Input comes from the first SDL3 gamepad, the keyboard and the mouse, merged into
 - `xbox`: south A, east B, west X, north Y, as an Xbox pad labels them; on a PlayStation pad cross is A, circle B, square X, triangle Y.
 - `auto` (default): `nintendo` for a pad whose east button SDL reports labelled A (Switch Pro Controller, Nintendo-layout pads), `xbox` for the others.
 - `xbox_prompts`: the buttons as `nintendo`, and the game's prompts name the Xbox labels (see Xbox button prompts below).
+- `pc_prompts`: the buttons as `auto`, and the game's prompts show the keyboard keys and mouse buttons (see PC button prompts below).
 
-The log names the layout in effect (`input: gamepad layout ...`); the menu shows it under *Automatic*. With `nintendo`, `xbox` and `auto` the game's button prompts stay Switch letters; `xbox_prompts` changes them.
+The log names the layout in effect (`input: gamepad layout ...`); the menu shows it under *Automatic*. With `nintendo`, `xbox` and `auto` the game's button prompts stay Switch letters; `xbox_prompts` and `pc_prompts` change them.
 
 | Switch | Gamepad (by position, Nintendo layout) | Keyboard and mouse | Action in TotK |
 |---|---|---|---|
 | Left stick | left stick | W A S D | move |
 | Right stick | right stick | mouse; arrow keys as a second source | camera |
-| Y | west | left mouse button | attack |
+| Y | west | F | attack |
 | ZL | left trigger (over 50%) | right mouse button, Z | shield, lock on |
-| ZR | right trigger (over 50%) | F, X | bow |
-| X | north | Space | jump |
-| B | south | Left Shift | run, cancel |
+| ZR | right trigger (over 50%) | left mouse button, X | bow |
+| X | north | Left Shift | jump |
+| B | south | Space | run, cancel |
 | A | east | E | interact, pick up |
 | L | left shoulder | Q | abilities |
 | R | right shoulder | R | throw weapon |
@@ -67,6 +68,29 @@ The buttons change at once, but the game reads its UI archive and fonts once at 
 - every other prompt is text in the button font (`scft/External.bfotf` in each `Font/Font*.Nin_NX_NVN.bfarc.zs`, glyphs U+E040 to U+E043); the A and B, X and Y glyphs are swapped.
 
 Without the folder (an install made by an older setup, or one where the setup could not prepare it and showed a warning) the menu says the files are missing, the log has `RomFS overlay: pad_layout = xbox_prompts, but ...`, and the Switch prompts stay; running the setup again on the install folder writes it. In a source build, `.venv-py314\Scripts\python tools\make_romfs_patches.py --version <ver> --xbox-prompts` writes `build\<ver>\romfs-patches-xbox`.
+
+
+## PC button prompts
+
+`pad_layout = pc_prompts` (*PC prompts (keyboard and mouse)* on the Controls tab) shows the key or mouse button that presses each Switch button. A controller works as with `auto`. The prompts follow the keyboard defaults:
+
+| Switch | Prompt |
+|---|---|
+| A, B, X, Y | E, Space, Shift, F |
+| L, R, ZL, ZR | Q, R, right mouse button, left mouse button |
+| Plus, Minus | Tab, M |
+| D-pad | 1 (left), 2 (up), 3 (right), 4 (down), as a cross or the key of the direction meant |
+| Left stick | W A S D |
+| Right stick | the mouse, with C (the right stick click) in it: SPR uses the same picture for moving the stick and for clicking it |
+
+A key is a rounded cap with its label cut from the game's own button font (`NinDev-Treasure_00`); a mouse button is a mouse with the pressed button dark. Both have the colours of the game's own buttons. The drawings are TotK Recomp's PC prompts (`tools/button_icons.py`, unmodified).
+
+The game loads `romfs-patches-pc` in place of `romfs-patches`, as it does for the Xbox prompts (`runtime/romfs.c`, `overlay_init`), written by `tools/raiders_pc_prompts.py`, which the setup runs next to the Xbox tool:
+
+- prompts in text use the pictogram font `font/SpPictogram.bffnt` of each `Font/Font*.Nin_Ounce_NVN2.bfarc.zs`: U+E301 to U+E312 (A B X Y, Plus, Minus, L R ZL ZR, the two sticks, the d-pad and its four directions; U+E300 is empty). Its sheets are stored bottom row first, each picture upside down. Each glyph keeps its widths, and the icon fills the box of the game's own picture.
+- the menus' key guides use the textures `KeyGuide_00` to `_07`, `_15`, `_16` and `CrossKey_00` of the layout archives, in ASTC 4x4, 5x4 or 6x6. The tool encodes them itself (one partition, 4 x 4 weights), so the setup needs no ASTC encoder.
+
+Prompts drawn from other pictures (the sticks' tutorial images, the blank L/R/ZL/ZR caps that carry a text pane, Home and Capture) keep the Switch icons. The setup passes the install's `dkb.ini` as `--binds`, so the prompts show the first key of each `bind_` line. After a binding changes (the Controls tab, or `dkb.ini` before a start), the game draws them again in the background, at low priority, with the command the setup wrote to `pc-prompts-redraw.txt` (`runtime/romfs.c`, `romfs_pc_prompts_follow`): about 15 seconds and 450 MB of memory, as the largest layout archive is decompressed whole. They change at the next start, like the Xbox ones; the menu says so under the layout. Nothing runs with another layout. Without the folder the menu says the files are missing. In a source build, `.venv-py314\Scripts\python tools\raiders_pc_prompts.py --romfs <romfs> --out <install>\romfs-patches-pc` writes it.
 
 ## Window keys
 
@@ -95,9 +119,9 @@ A pad that reports its face buttons swapped (A/B and X/Y, as some GuliKit models
 
 ```
 bind_A = pad:south, key:E
-bind_B = pad:east, key:lshift
-bind_X = pad:west, key:space
-bind_Y = pad:north, key:mouse_l
+bind_B = pad:east, key:space
+bind_X = pad:west, key:lshift
+bind_Y = pad:north, key:F
 ```
 
 ## Mouse camera
