@@ -192,7 +192,7 @@ Each one cost a session; they are listed so the next one does not repeat the sea
   runs at about 60 fps at 1080p and 45 at 4K with it.
   Full-size 3D needs a larger render-target heap: agl's `DynamicTextureAllocatorMem` (307200 KiB in
   `System/HeapSize/Product.Nin_Ounce_NVN2.HeapDef.byml.zs`, carved from `Graphics`, size -1) is sized for the 3D at two
-  thirds of the output and ran out on entering phase 4 of a mission (the target lookup in `main+32a5f00` read its null
+  thirds of the output and ran out early in the fourth mission, map 4 (the target lookup in `main+32a5f00` read its null
   result at `main+32a7ca8`). With `raiders_3d = full` only, `romfs.c` `raiders_scene_overlay` also serves the HeapDef
   table with that heap 1.5 times larger (`resolution.c` `RAIDERS_DTA_EXTRA_KIB`, 768000 KiB) and `memory.c` adds the
   same to the application pool, so no other heap shrinks. Enlarging only the pool size the module setup reads

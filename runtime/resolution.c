@@ -98,8 +98,8 @@ static int bigger(void) {
 
 // SPR with its 3D at the output's size (raiders_3d = full): the same agl heap, "DynamicTextureAllocatorMem" in
 // System/HeapSize/Product.Nin_Ounce_NVN2.HeapDef.byml.zs (307200 KiB, carved from "Graphics", whose size -1 takes what
-// is left), holds the render targets. Sized for the 3D at two thirds of the output, it ran out on entering a later
-// mission phase (the target lookup in main+0x32a5f00 then read its null result at main+0x32a7ca8). The full-size 3D
+// is left), holds the render targets. Sized for the 3D at two thirds of the output, it ran out early in the fourth
+// mission (map 4) (the target lookup in main+0x32a5f00 then read its null result at main+0x32a7ca8). The full-size 3D
 // targets take about 2.25 times the memory, so the heap grows by 1.5 times its shipped size, to 2.5 times; the
 // application pool grows by the same amount (memory.c), so Graphics and no other heap shrinks.
 #define RAIDERS_DTA_EXTRA_KIB (307200ull * 3 / 2)
