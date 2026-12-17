@@ -28,6 +28,7 @@
 #include "ui/menu.h"
 #include "vk.h"
 #include "platform/platform.h"
+#include "switch2.h"
 
 enum { STICK_MAX = 32767, STICK_DIR = 16384, TRIGGER_ON = 16384, RESCAN_MS = 1000 };
 
@@ -631,6 +632,7 @@ static void start(void) {
     }
 #endif
     if (state == 1) test_pad_attach();
+    if (state == 1) switch2_start();   // Switch 2 controllers over Bluetooth, as virtual gamepads (TOTK_SWITCH2)
     if (state == 1) {
         scan_pads();
         if (!pad) rt_log("input: no gamepad (keyboard only until one is connected)");
@@ -1024,6 +1026,20 @@ int input_rumble_triggers_enabled(void) {
     return cfg_bool("TOTK_RUMBLE_TRIGGERS");
 }
 
+// Under lock: the open pad is a Switch 2 controller over Bluetooth (switch2.c's virtual gamepad), which takes the game's
+// vibration as HD samples through input_rumble_stream and nothing from input_rumble. Checked on each call: the
+// controller registers its gamepad only once it is attached, after SDL may already have listed it.
+static int pad_s2(void) {
+    return state == 1 && pad && switch2_owns(SDL_GetGamepadID(pad));
+}
+
+int input_rumble_stream(const float v[2][4]) {
+    int ok = 0;
+    plat_mutex_lock(&lock);
+    if (pad_s2()) ok = switch2_rumble_hd(SDL_GetGamepadID(pad), v);
+    plat_mutex_unlock(&lock);
+    return ok;
+}
 
 int input_rumble(uint16_t low, uint16_t high, uint32_t ms) {
     int ok = 0;
@@ -1031,7 +1047,7 @@ int input_rumble(uint16_t low, uint16_t high, uint32_t ms) {
     static unsigned seen;
     if (triggers < 0 || seen != cfg_version()) seen = cfg_version(), triggers = input_rumble_triggers_enabled();
     plat_mutex_lock(&lock);
-    if (state == 1 && pad && pad_rumble) {
+    if (state == 1 && pad && pad_rumble && !pad_s2()) {
         ok = SDL_RumbleGamepad(pad, low, high, ms);
         rumble_lo = low, rumble_hi = high, rumble_until = plat_now_ns() + (uint64_t)ms * 1000000;
         if (triggers) SDL_RumbleGamepadTriggers(pad, high, high, ms);   // unsupported pads return false: ignored

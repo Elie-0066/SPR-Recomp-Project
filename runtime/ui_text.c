@@ -187,6 +187,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_ADAPTIVE_TRIGGERS_DESC] = "R2 of a DualSense vibrates while you shoot, harder on each kick the game "
                                        "rumbles; released, it is free. Other controllers are not affected.",
     [UI_MENU_ADAPTIVE_LIGHT] = "Light", [UI_MENU_ADAPTIVE_STRONG] = "Strong",
+    [UI_MENU_SWITCH2] = "Switch 2 controllers (Bluetooth)",
+    [UI_MENU_SWITCH2_DESC] = "Joy-Con 2 and Pro Controller 2 over Bluetooth, with HD rumble. To pair one, hold its Sync button with the game open; after that any button reconnects it. Over USB they work without this setting. Applies at the next start.",
     [UI_MENU_PAD_LAYOUT] = "Button layout",
     [UI_MENU_PAD_LAYOUT_DESC] = "Which button is A. Nintendo: the right one, as on a Switch. Xbox: the bottom one, as "
                                 "labelled on an Xbox controller (cross on a PlayStation controller). Automatic picks "
@@ -534,6 +536,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_ADAPTIVE_TRIGGERS_DESC] = "R2 контроллера DualSense вибрирует во время стрельбы, сильнее при отдаче. "
                                        "Отпущенный, он свободен. На другие контроллеры не влияет.",
     [UI_MENU_ADAPTIVE_LIGHT] = "Слабо", [UI_MENU_ADAPTIVE_STRONG] = "Сильно",
+    [UI_MENU_SWITCH2] = "Контроллеры Switch 2 (Bluetooth)",
+    [UI_MENU_SWITCH2_DESC] = "Joy-Con 2 и Pro Controller 2 по Bluetooth, с HD-вибрацией. Чтобы подключить, удерживайте кнопку Sync при запущенной игре; потом любая кнопка подключает его снова. По USB они работают и без этой настройки. Применяется после перезапуска.",
     [UI_MENU_PAD_LAYOUT] = "Раскладка кнопок",
     [UI_MENU_PAD_LAYOUT_DESC] = "Какая кнопка работает как A. Nintendo: правая, как на Switch. Xbox: нижняя, как "
                                 "подписано на контроллере Xbox (крест на контроллере PlayStation). Автоматически: "
