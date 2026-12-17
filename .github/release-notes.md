@@ -1,4 +1,4 @@
-## v0.3.0: 3D at full resolution, a mods folder, and gyro and AMD fixes
+## v0.3.1: full 3D crash fix, PC button prompts, Switch 2 controllers over Bluetooth and HD rumble
 
 # **Don't forget to follow me on X for news about the next releases: https://x.com/Lyriiiie**
 
@@ -7,19 +7,17 @@
 
 SPR Recomp: a static recompilation of *Splatoon Raiders* (Switch 2) to a native Windows and Linux executable with a Vulkan renderer. It is an experimental fork of DKB Recomp (itself built on TotK Recomp).
 
-## New in 0.3.0
+## New in 0.3.1
 
 Each entry says whether it is **tested** or **experimental**. Experimental means that the code is in, but the maintainer has no hardware or setup to confirm it: please report whether it works for you.
 
-- **3D at full resolution, up to real 4K** (issues #21 and #54) - **tested** on an RTX 3050. The game draws its 3D at two thirds of the output and upscales it, as on Switch 2: 720p for 1080p, 1440p for 4K. *3D resolution: Full* (F1 menu, Graphics, after restart) draws it at the output's size. It is sharper and much heavier on the GPU, so it is off by default.
-- **Mods folder** (issue #34) - the files are loaded, **not tried with a real mod yet**. Put each mod in its own folder under `mods`, next to the game: `mods/<mod name>/romfs/...`. Mods that patch the game's code (`exefs`) do not work, and every mod must be made for update 65536.
-- **The gyro no longer drifts up or down while you hold the controller** - **experimental**. Until now the drift was only corrected while the controller lay still on a table.
-- **DualSense trigger vibration follows the rumble strength** (issue #62) - **experimental**.
-- **Setup on processors without AVX2** (issue #66) - **experimental**. The setup no longer refuses them; the game needs SSE4.2 and runs more slowly.
-- **Another fix for the AMD crashes and coloured squares** (issue #28) - **experimental**. 0.2.7 fixed how small compressed pictures were copied back; this version also fixes how they are copied in.
-- **An update installed over an older version is really rebuilt** - **tested** by an automatic test. The setup could keep the old game code under the new version number.
+- **No more crash early in the fourth mission with 3D resolution: Full** (issues #70, #71, #73; pull request #76 by fpatrick) - **tested** by its author on Linux at 4K. The game's render-target memory ran out with the 3D at full size; it is now 2.5 times larger with *Full* only. If you still crash with the default 3D resolution, please say so in your issue.
+- **PC button prompts** (pull request #74 by fpatrick) - *Button layout: PC prompts* (F1 menu, Controls) shows the keyboard keys and mouse buttons you bound instead of the controller's buttons. **The keyboard defaults change**: B is Space, X is Left Shift, Y is F and ZR (shoot) is the left mouse button. Keys you bound yourself stay as they are.
+- **Switch 2 Pro Controller and Joy-Con 2 over Bluetooth** (issue #45) - **experimental**. *Switch 2 controllers (Bluetooth)* in F1 > Controls, then restart; hold the controller's Sync button with the game open to pair it. Buttons, sticks, gyro and the game's HD rumble. Do not pair it in Windows' Bluetooth settings.
+- **HD rumble with RenHDrum** (pull request #69 by byronlai99) - **experimental**: HD haptics for the Switch Pro Controller and the DualSense (USB and Bluetooth), keeping the DualSense adaptive trigger of 0.3.0.
+- **No more crash when the game looks for an online account** (issue #75) - the game now stays offline instead of crashing.
 
-**Not fixed yet:** the game runs in slow motion below 60 fps (issue #68; lowering the resolution is the way around it), the green picture on RX 580 cards (issue #65), the freezes on the Z2 Extreme and other AMD crashes (issues #56 and #64), the Switch 2 Pro Controller over Bluetooth (issue #45) and the flickering foliage on Intel Arc (issue #37).
+**Not fixed yet:** the game runs in slow motion below 60 fps (issue #68), the gyro still drifts slowly sideways while held (issue #72; the recentre button brings it back), the green picture on RX 580 cards (issue #65), AMD crashes (issues #28, #56, #64) and the flickering foliage on Intel Arc (issue #37).
 
 ## If a problem stays or a new one shows: what to send
 
@@ -62,7 +60,7 @@ Close the window or the terminal between two tries so a setting does not stay on
 
 Never attach game files, keys, your dump or anything from the setup's build folder: the log, screenshots and the `dump` folder are all that is needed.
 
-Everything from 0.2.7 (the AMD vertex fix, the Linux memory fix) and 0.2.6 (the GPU picked in the F1 menu kept by name, the gyro bias removed while the controller rests, the `romfs` folder found next to the game, HDR only when Windows has it on) is in this release too.
+Everything from 0.3.0 (3D at full resolution, the mods folder), 0.2.7 (the AMD vertex fix, the Linux memory fix) and 0.2.6 (the GPU picked in the F1 menu kept by name, the gyro bias removed while the controller rests, the `romfs` folder found next to the game, HDR only when Windows has it on) is in this release too.
 
 ## Downloads
 
