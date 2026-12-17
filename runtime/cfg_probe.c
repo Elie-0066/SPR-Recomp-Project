@@ -355,11 +355,11 @@ int probe_cfg(void) {
     char line[256];
     input_map_line(&mp, B_ZR, line, sizeof line);
     CHECK(!line[0], "edit: an action at its defaults needs no line");
-    CHECK(input_map_set_key(&mp, B_A, 0, KEY_F) == B_ZR, "edit: F taken from ZR");
+    CHECK(input_map_set_key(&mp, B_A, 0, KEY_X) == B_ZR, "edit: X taken from ZR");
     input_map_line(&mp, B_A, line, sizeof line);
-    CHECK(!strcmp(line, "key:f, pad:default"), "edit: A's line is key:f, pad:default");
+    CHECK(!strcmp(line, "key:x, pad:default"), "edit: A's line is key:x, pad:default");
     input_map_line(&mp, B_ZR, line, sizeof line);
-    CHECK(!strcmp(line, "key:x, pad:default"), "edit: ZR keeps X");
+    CHECK(!strcmp(line, "key:mouse_l, pad:default"), "edit: ZR keeps the left mouse button");
     CHECK(input_map_set_key(&mp, B_ZL, 1, KEY_NONE) == -1, "edit: clearing a key takes from no one");
     uint8_t ks[8];
     CHECK(input_map_keys_of(&mp, B_ZL, ks, 8) == 1 && ks[0] == KEY_MOUSE_R, "edit: ZL keeps its first key only");
