@@ -410,10 +410,11 @@ typedef struct { Uid uid; uint64_t service; } UserHandle;
 static PlatMutex account_lock = PLAT_MUTEX_INIT;
 static Uid local;
 static uint64_t account_service, account_vtable;
-static uint64_t account_available_slot, account_id_slot;
+static uint64_t account_available_slot, account_id_slot, account_refused_slot;
 
 static void ov_network_account_available(Cpu *c);
 static void ov_network_account_id(Cpu *c);
+static void ov_network_account_refused(Cpu *c);
 
 static void make_dirs(const char *dir) {
     plat_file_mkdir_p(dir);
@@ -459,14 +460,19 @@ static int valid_handle(const UserHandle *h) {
     return h && same_uid(&h->uid) && h->service == account_service && account_service;
 }
 
-// UserHandle carries the account-service interface after its Uid. The title does not use online accounts, so its two
-// network queries dispatch to offline host callbacks through this guest-visible vtable.
+// UserHandle carries the account-service interface after its Uid. The title does not use online accounts, so its
+// network queries dispatch to offline host callbacks through this guest-visible vtable. Every one of its eight entries
+// is set: +0x20 and +0x28 are the queries whose meaning is known (below), and every other entry refuses without
+// touching memory (ov_network_account_refused), so an SDK path not met yet gets an error instead of a jump to 0
+// (Splatoon Raiders' sdk+0x1ade30 calls +0x30).
 static void account_service_init(void) {
     if (account_service) return;
-    if (!account_available_slot || !account_id_slot) rt_fatal("account: network callbacks were not registered before module load");
+    if (!account_available_slot || !account_id_slot || !account_refused_slot)
+        rt_fatal("account: network callbacks were not registered before module load");
     account_vtable = (uint64_t)(uintptr_t)mem_kernel_alloc(0x40, 16);
     account_service = (uint64_t)(uintptr_t)mem_kernel_alloc(0x10, 16);
     ST64(account_service, account_vtable);
+    for (unsigned at = 0; at < 0x40; at += 8) ST64(account_vtable + at, account_refused_slot);
     ST64(account_vtable + 0x20, account_available_slot);
     ST64(account_vtable + 0x28, account_id_slot);
 }
@@ -474,6 +480,7 @@ static void account_service_init(void) {
 void ov_system_preload(void) {
     account_available_slot = hostfn_register("raiders.account.IsNetworkServiceAccountAvailable", ov_network_account_available);
     account_id_slot = hostfn_register("raiders.account.GetNetworkServiceAccountId", ov_network_account_id);
+    account_refused_slot = hostfn_register("raiders.account.NetworkServiceRefused", ov_network_account_refused);
 }
 
 // void Initialize()
@@ -522,13 +529,37 @@ static void ov_cached_account(Cpu *c) {
     ret_x(c, ok ? ACCOUNT_R_REGISTRATION_REQUIRED : ACCOUNT_R_INVALID);
 }
 
-// Result IsNetworkServiceAccountAvailable(bool *out, const UserHandle &): this build runs offline, so answer
-// successfully with no linked network account instead of letting the SDK contact an unimplemented account service.
+// Vtable entry +0x20, Result (service): whether the user's network service account can be used. It takes the service
+// alone: the SDK's callers (Splatoon Raiders' sdk+0x1add50 and EnsureNetworkServiceAccountAvailable at sdk+0x1adc80)
+// pass nothing else and turn the result into their own output, so this writes nothing. x1 holds whatever the caller
+// had there (the UserHandle, or 1 in issue #75), and writing through it was the crash of #75. Registration required:
+// IsNetworkServiceAccountAvailable then reports false with success.
 static void ov_network_account_available(Cpu *c) {
-    int virtual_call = c->x[0] == account_service;
-    uint8_t *out = arg_p(c, virtual_call ? 1 : 0);
-    if (out) *out = 0;
-    ret_x(c, virtual_call ? ACCOUNT_R_REGISTRATION_REQUIRED : 0);
+    ret_x(c, ACCOUNT_R_REGISTRATION_REQUIRED);
+}
+
+// Every vtable entry of unknown meaning: no online service exists on this host. Writes nothing; the first call is
+// logged with the address it came from.
+static void ov_network_account_refused(Cpu *c) {
+    static volatile int32_t logged;
+    char where[160];
+    if (!plat_xchg32(&logged, 1))
+        rt_log("account: online service request refused (offline host), from %s", caller(c, where, sizeof where));
+    ret_x(c, ACCOUNT_R_REGISTRATION_REQUIRED);
+}
+
+// Result EnsureNetworkServiceAccountAvailable(const UserHandle &): on the console it shows the system applet that
+// links a Nintendo Account when none is (nn::account::detail::StartPselApplet), which this host has not got. The SDK
+// reaches that applet for the registration-required answer of +0x20 above, so the whole function is answered here:
+// no account can be made available. Splatoon Raiders takes any failure as "offline" (main+0x2d52bbc, state 3).
+static void ov_ensure_network_account(Cpu *c) {
+    static volatile int32_t logged;
+    plat_mutex_lock_shared(&account_lock);
+    int ok = valid_handle(arg_p(c, 0));
+    plat_mutex_unlock_shared(&account_lock);
+    if (!plat_xchg32(&logged, 1))
+        rt_log("account: the game asked for an online account; refused (offline host, no Nintendo Account)");
+    ret_x(c, ok ? ACCOUNT_R_REGISTRATION_REQUIRED : ACCOUNT_R_INVALID);
 }
 
 // Result GetNetworkServiceAccountId(NetworkServiceAccountId *out): no online account is linked to this local user.
@@ -1194,6 +1225,7 @@ HOST_OVERRIDE("_ZN2nn7account29LoadCachedNintendoAccountInfoEPNS0_25CachedNinten
 HOST_OVERRIDE("_ZN2nn7account17GetLastOpenedUserEPNS0_3UidE", ov_last_opened_user);
 HOST_OVERRIDE("_ZN2nn7account16GetUserExistenceEPbRKNS0_3UidE", ov_user_existence);
 HOST_OVERRIDE("_ZN2nn7account11GetNicknameEPNS0_8NicknameERKNS0_3UidE", ov_nickname);
+HOST_OVERRIDE("_ZN2nn7account36EnsureNetworkServiceAccountAvailableERKNS0_10UserHandleE", ov_ensure_network_account);
 
 HOST_OVERRIDE("_ZN2nn4time10InitializeEv", ov_time_initialize);
 HOST_OVERRIDE("_ZN2nn4time8FinalizeEv", ov_time_finalize);

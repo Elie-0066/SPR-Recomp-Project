@@ -87,6 +87,7 @@ static Ov ovs[] = {
     {"account.GetUserId", "_ZN2nn7account9GetUserIdEPNS0_3UidERKNS0_10UserHandleE"},
     {"account.GetUserExistence", "_ZN2nn7account16GetUserExistenceEPbRKNS0_3UidE"},
     {"account.GetNickname", "_ZN2nn7account11GetNicknameEPNS0_8NicknameERKNS0_3UidE"},
+    {"account.EnsureNetworkServiceAccountAvailable", "_ZN2nn7account36EnsureNetworkServiceAccountAvailableERKNS0_10UserHandleE"},
     // time
     {"time.Initialize", "_ZN2nn4time10InitializeEv"},
     {"time.Finalize", "_ZN2nn4time8FinalizeEv"},
@@ -408,6 +409,29 @@ static void probe_account(void) {
     CHECK(CALL("account.GetUserExistence", U(&exists), U(uid)) == 0 && exists == 1, "GetUserExistence");
     CHECK(CALL("account.GetUserExistence", U(&exists), U(other)) == 0 && exists == 0, "GetUserExistence (other)");
     CHECK(CALL("account.GetNickname", U(nick), U(uid)) == 0 && !strcmp(nick, "Local"), "GetNickname");
+    // The online queries (issue #75): every entry of the handle's service vtable answers with an error, and all but
+    // +0x28 write nothing through x1, which the SDK leaves holding whatever it had (the handle, or 1); Ensure... fails
+    // without the account applet.
+    uint64_t vtable = LD64(h[2]);
+    uint8_t canary[16];
+    memset(canary, 0x5a, sizeof canary);
+    for (unsigned at = 0; at < 0x40; at += 8) {
+        uint64_t fn = LD64(vtable + at);
+        CHECK(fn != 0, "account service vtable +%#x is empty", at);
+        // +0x28 is GetNetworkServiceAccountId(service, out): its output is the only memory an entry writes.
+        uint8_t id[16];
+        memset(id, 0xa5, sizeof id);
+        uint32_t r = fn ? (uint32_t)rt_call(gc, fn, 2, h[2], at == 0x28 ? U(id) : U(canary)) : 0;
+        if (at == 0x28) CHECK(!id[0] && !memcmp(id, id + 1, 15), "GetNetworkServiceAccountId left its output");
+        CHECK(r != 0, "account service vtable +%#x answered success", at);
+    }
+    uint8_t want[16];
+    memset(want, 0x5a, sizeof want);
+    CHECK(!memcmp(canary, want, sizeof want), "an account service vtable entry wrote through x1");
+    CHECK(CALL("account.GetUserId", U(uid), U(h)) == 0 && uid[0] == direct[0] && uid[1] == direct[1],
+          "the online queries changed the open handle's Uid");
+    CHECK((uint32_t)CALL("account.EnsureNetworkServiceAccountAvailable", U(h)) != 0,
+          "EnsureNetworkServiceAccountAvailable succeeded on an offline host");
     CALL("account.CloseUser", U(h));
     CHECK(CALL("account.GetUserId", U(uid), U(h)) != 0, "GetUserId on a closed handle");
     probe_uid[0] = direct[0];
@@ -983,6 +1007,7 @@ static void probe_children(void) {
 int probe_services(void) {
     const char *child = getenv(CHILD_ENV);
     if (child && *child) return run_as_child(child);
+    ov_system_preload();   // the account service callbacks, before ldr_load as boot.c boot_main does
     ldr_load(rt_config()->exefs);
 
     // Names bound by the loader: each override and observer probed here must match a relocation.

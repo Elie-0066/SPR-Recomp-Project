@@ -1519,10 +1519,17 @@ struct PlatChild {
 };
 
 PlatChild *plat_child_start(const char *exe, const char *arg, uint32_t *err) {
-    wchar_t we[WPATH], wa[256] = L"", cmd[WPATH + 300];
+    // arg is one argument, a path with spaces included (the PC prompt redraw passes a script's path, romfs.c
+    // romfs_pc_prompts_follow), so it goes in quotes. In the C runtime's parsing, backslashes are literal except before
+    // a quote, so trailing ones are doubled to keep the closing quote; a path holds no quote of its own.
+    wchar_t we[WPATH], wa[WPATH] = L"", cmd[3 * WPATH + 8];
     if (err) *err = 0;
-    if (!widen(exe, we, WPATH) || (arg && !widen(arg, wa, 256))) return NULL;
-    swprintf(cmd, WPATH + 300, arg ? L"\"%ls\" %ls" : L"\"%ls\"", we, wa);
+    if (!widen(exe, we, WPATH) || (arg && !widen(arg, wa, WPATH / 2)) || (arg && wcschr(wa, L'"'))) return NULL;
+    size_t tail = wcslen(wa), slashes = 0;
+    while (slashes < tail && wa[tail - 1 - slashes] == L'\\') slashes++;
+    for (size_t i = 0; i < slashes; i++) wa[tail + i] = L'\\';
+    wa[tail + slashes] = 0;
+    swprintf(cmd, 3 * WPATH + 8, arg ? L"\"%ls\" \"%ls\"" : L"\"%ls\"", we, wa);
     SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
     HANDLE in_r, in_w, out_r, out_w;
     // Pipes are created and handed out one child at a time: a child started meanwhile would inherit the other pipe
