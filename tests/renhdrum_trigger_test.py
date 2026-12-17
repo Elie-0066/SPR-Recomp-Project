@@ -16,7 +16,7 @@ class RenHDrumTriggerRegression(unittest.TestCase):
     def test_original_spr_r2_behavior_is_present(self):
         self.assertIn('!strcmp(v, "strong") ? 2 : !strcmp(v, "light") ? 1 : 0', self.input_c)
         self.assertIn("#define DS5_BUZZ_HZ 30", self.input_c)
-        self.assertIn("float base = level == 2 ? 70 : 35, top = level == 2 ? 255 : 150;", self.input_c)
+        self.assertIn("float base = (level == 2 ? 70 : 35) * strength, top = level == 2 ? 255 : 150;", self.input_c)
         self.assertIn("float kick = now < rumble_until ? (rumble_lo > rumble_hi ? rumble_lo : rumble_hi) / 65535.0f : 0;", self.input_c)
         self.assertIn("if (!amp && pad != ds5_pad) return", self.input_c)
         self.assertNotIn("if (rh_adaptive_triggers_active(pad)) {\n        if (ds5_pad", self.input_c)

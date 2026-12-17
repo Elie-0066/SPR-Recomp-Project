@@ -705,7 +705,7 @@ static void ds5_release_bridge(SDL_Gamepad *g) {
         ds5_bridge_pad = NULL;
         ds5_pad = NULL;
         ds5_force = 0;
-        rt_log("[host] renhdrum: trigger ownership released to RenHDrum backend");
+        rt_log("renhdrum: trigger ownership released to RenHDrum backend");
     }
 }
 #endif
@@ -731,7 +731,7 @@ static void ds5_triggers(void) {
     }
     if (logged_level != level) {
         logged_level = level;
-        rt_log("[host] renhdrum: SPR R2 adaptive trigger mode %s", level == 2 ? "Strong" : level == 1 ? "Light" : "Off");
+        rt_log("renhdrum: SPR R2 adaptive trigger mode %s", level == 2 ? "Strong" : level == 1 ? "Light" : "Off");
     }
     if (ds5_pad && ds5_pad != pad) ds5_pad = NULL, ds5_force = 0;   // that gamepad went away (scan_pads closed it)
     if (!pad || SDL_GetGamepadType(pad) != SDL_GAMEPAD_TYPE_PS5) return;
@@ -761,10 +761,10 @@ static void ds5_triggers(void) {
     static int exit_hook;
     if (!exit_hook) {
         exit_hook = 1, atexit(ds5_exit);
-        rt_log("[host] renhdrum: SPR R2 adaptive trigger active (%s)", level == 2 ? "Strong" : "Light");
+        rt_log("renhdrum: SPR R2 adaptive trigger active (%s)", level == 2 ? "Strong" : "Light");
     }
     ds5_pad = pad, ds5_force = amp;
-    if (was_active && !amp) rt_log("[host] renhdrum: SPR R2 adaptive trigger released");
+    if (was_active && !amp) rt_log("renhdrum: SPR R2 adaptive trigger released");
 }
 
 // Under lock, state 1: the open gamepad's buttons (Switch bits after TOTK_PAD_LAYOUT and the TOTK_BIND_* lines) and
