@@ -14,6 +14,9 @@
 #include "cfg.h"
 #include "host.h"
 #include "input.h"
+#ifdef _WIN32
+#include "renhdrum_recomp_bridge.h"
+#endif
 #include "ov.h"
 #include "platform/platform.h"
 
@@ -217,6 +220,9 @@ static void rumble_cfg(void) {
     rumble_cfg_seen = v;
     rumble_strength = cfg_float("TOTK_RUMBLE_STRENGTH", 0, 300) / 100;
     rumble_curve = cfg_float("TOTK_RUMBLE_CURVE", 0.2f, 1.5f);
+#ifdef _WIN32
+    rh_set_legacy_strength((int)(rumble_strength * 100.0f + 0.5f));
+#endif
     int trig = input_rumble_triggers_enabled();
     if (!plat_xchg32(&rumble_cfg_logged, 1))
         rt_log("hid: rumble strength %.0f%%, curve %.2f, triggers %s", rumble_strength * 100, rumble_curve, trig ? "on" : "off");
@@ -313,7 +319,7 @@ static float light_share(float f) { return f > 160 ? (f < 320 ? log2f(f / 160) :
 // (high) motor (light_share) and add up as energy per motor (root of the summed squares); the stronger side drives each
 // motor. A side the game has not updated for 250 ms is silent. Each send lasts 250 ms and is renewed every 50 ms while
 // the game streams, so the pad stops by itself when the game stops sending (pause, freeze). Under vib_lock.
-static void rumble_update(uint64_t now) {
+static void rumble_update(uint64_t now, int hd_claimed) {
     float heavy = 0, light = 0;
     rumble_cfg();
     for (int s = 0; s < 2 && vib_allowed; s++) {
@@ -327,6 +333,12 @@ static void rumble_update(uint64_t now) {
     }
     uint16_t lo = motor(clamp01(heavy)), hi = motor(clamp01(light));
     int changed = lo != sent_low || hi != sent_high, on = lo || hi;
+    if (hd_claimed) {
+        /* Keep SPR's trigger kick input current even when RenHDrum owns the rumble output. */
+        input_rumble_feedback(lo, hi, on ? RUMBLE_MS : 0);
+        sent_low = lo, sent_high = hi, sent_at = now;
+        return;
+    }
     if (changed ? on && now - sent_at < RUMBLE_MIN_GAP_NS : !on || now - sent_at < RUMBLE_REFRESH_NS) return;
     input_rumble(lo, hi, on ? RUMBLE_MS : 0);
     sent_low = lo, sent_high = hi, sent_at = now;
@@ -335,20 +347,31 @@ static void rumble_update(uint64_t now) {
 static void play(int side, const VibrationValue *v) {
     if (!v) rt_fatal("nn::hid::detail::SendVibrationValue: null value");
     if (side < 0) return;
-    VibrationValue c = *v;
-    if (!isfinite(c.amp_low) || !isfinite(c.amp_high) || !isfinite(c.freq_low) || !isfinite(c.freq_high)) c = vib_neutral;
+    VibrationValue value = *v;
+    if (!isfinite(value.amp_low) || !isfinite(value.amp_high) ||
+        !isfinite(value.freq_low) || !isfinite(value.freq_high)) value = vib_neutral;
     static volatile int32_t first, first_on;
     if (!plat_xchg32(&first, 1))
         rt_log("hid: first vibration value from the game: %s %.2f@%.0f Hz %.2f@%.0f Hz", side ? "right" : "left",
-               (double)c.amp_low, (double)c.freq_low, (double)c.amp_high, (double)c.freq_high);
-    if ((c.amp_low > 0.01f || c.amp_high > 0.01f) && !plat_xchg32(&first_on, 1))
+               (double)value.amp_low, (double)value.freq_low, (double)value.amp_high, (double)value.freq_high);
+    if ((value.amp_low > 0.01f || value.amp_high > 0.01f) && !plat_xchg32(&first_on, 1))
         rt_log("hid: first non-zero vibration from the game: %s %.2f@%.0f Hz %.2f@%.0f Hz", side ? "right" : "left",
-               (double)c.amp_low, (double)c.freq_low, (double)c.amp_high, (double)c.freq_high);
+               (double)value.amp_low, (double)value.freq_low, (double)value.amp_high, (double)value.freq_high);
     uint64_t now = kern_now_ns();
+
+    // Feed the raw guest sample to RenHDrum before normal-motor conversion. Its per-pad
+    // claim suppresses the fallback, while unsupported devices keep the existing SDL path.
+    int hd_claimed = 0;
+#ifdef _WIN32
+    rumble_cfg();
+    hd_claimed = rh_vibration(side, rumble_strength > 0.0f ? value.amp_low : 0.0f,
+                              value.freq_low, rumble_strength > 0.0f ? value.amp_high : 0.0f,
+                              value.freq_high);
+#endif
     plat_mutex_lock(&vib_lock);
-    vib_last[side] = c;
+    vib_last[side] = value;
     vib_at[side] = now;
-    rumble_update(now);
+    rumble_update(now, hd_claimed);
     plat_mutex_unlock(&vib_lock);
 }
 
@@ -422,7 +445,10 @@ static void ov_vib_permit(Cpu *c) {
     int on = (arg_x(c, 0) & 0xff) != 0;
     plat_mutex_lock(&vib_lock);
     vib_allowed = on;
-    rumble_update(kern_now_ns());
+#ifdef _WIN32
+    rh_permit(on);
+#endif
+    rumble_update(kern_now_ns(), 0);
     plat_mutex_unlock(&vib_lock);
     ret_x(c, 0);
 }

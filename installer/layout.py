@@ -9,7 +9,7 @@ Release (docs/installer.md "Release layout"), root = the unpacked folder:
     llvm/                   llvm-mingw (bin/clang.exe)
     runtime/                libtotkrt.a, the headers, install-side sources (romfs.c, patches.c, ov_zstd.c) and dkb.ico; runtime/deps/ holds
                             include/ + lib/ of Vulkan, SDL3, Opus, libvpx and VMA (build_game.py --deps)
-    bin/                    totk_xlate.exe (+ totk_xlate.id), hactool.exe, ninja.exe, SDL3.dll, libopus-0.dll
+    bin/                    totk_xlate.exe (+ totk_xlate.id), hactool.exe, ninja.exe, SDL3.dll, libopus-0.dll, renhdrum.dll
     data/shader_list.tsv    the MacNativeGames shader list
     totk.ini.example
     VERSION                 the release version, one line
@@ -111,7 +111,7 @@ def release_layout(root):
         runtime_lib=root / 'runtime' / 'libtotkrt.a',
         ninja=root / 'bin' / ('ninja' + EXE), hactool=root / 'bin' / ('hactool' + EXE),
         xlate=root / 'bin' / ('totk_xlate' + EXE),
-        dlls=(root / 'bin' / 'SDL3.dll', root / 'bin' / 'libopus-0.dll') if WIN else (root / 'bin' / 'libSDL3.so.0',),
+        dlls=(root / 'bin' / 'SDL3.dll', root / 'bin' / 'libopus-0.dll', root / 'bin' / 'renhdrum.dll') if WIN else (root / 'bin' / 'libSDL3.so.0',),
         shader_list=root / 'data' / 'shader_list.tsv',
         ini_example=root / ('dkb.ini.example' if (root / 'dkb.ini.example').is_file() else 'totk.ini.example'),   # the dkb release ships the first
         # Linux: None, the install folder's .setup-temp (installer/cli.py): the AppImage is mounted read-only, and on
