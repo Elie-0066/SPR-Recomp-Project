@@ -194,7 +194,7 @@ Each one cost a session; they are listed so the next one does not repeat the sea
   `System/HeapSize/Product.Nin_Ounce_NVN2.HeapDef.byml.zs`, carved from `Graphics`, size -1) is sized for the 3D at two
   thirds of the output and ran out early in the fourth mission, map 4 (the target lookup in `main+32a5f00` read its null
   result at `main+32a7ca8`). With `raiders_3d = full` only, `romfs.c` `raiders_scene_overlay` also serves the HeapDef
-  table with that heap 1.5 times larger (`resolution.c` `RAIDERS_DTA_EXTRA_KIB`, 768000 KiB) and `memory.c` adds the
+  table with that heap at 2.5 times its size (`resolution.c` `RAIDERS_DTA_EXTRA_KIB`, 768000 KiB) and `memory.c` adds the
   same to the application pool, so no other heap shrinks. Enlarging only the pool size the module setup reads
   (`main+34deff0`) does not work: the heap cannot hold it and the game stops at start.
 - **Game speed below 60 fps (not fixed).** The frame object (x19 at `main+0x31b90a8`) holds a target rate at `+0x2b0`,
