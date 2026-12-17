@@ -250,9 +250,12 @@ int probe_cfg(void) {
     int32_t st[2];
     CHECK(input_map_buttons(dn) == 0, "keys: nothing held, no buttons");
     dn[KEY_MOUSE_L] = 1;
-    CHECK(input_map_buttons(dn) == 1ull << B_Y, "keys: left mouse button is Y");
+    CHECK(input_map_buttons(dn) == 1ull << B_ZR, "keys: left mouse button is ZR");
     dn[KEY_MOUSE_R] = dn[KEY_Z] = 1;
-    CHECK(input_map_buttons(dn) == (1ull << B_Y | 1ull << B_ZL), "keys: right mouse button and Z both press ZL");
+    CHECK(input_map_buttons(dn) == (1ull << B_ZR | 1ull << B_ZL), "keys: right mouse button and Z both press ZL");
+    memset(dn, 0, sizeof dn);
+    dn[KEY_F] = dn[KEY_SPACE] = dn[KEY_LSHIFT] = 1;
+    CHECK(input_map_buttons(dn) == (1ull << B_Y | 1ull << B_B | 1ull << B_X), "keys: F Y, Space B, Left Shift X");
     memset(dn, 0, sizeof dn);
     dn[KEY_X] = dn[KEY_TAB] = dn[KEY_M] = dn[KEY_LCTRL] = dn[KEY_3] = 1;
     CHECK(input_map_buttons(dn) == (1ull << B_ZR | 1ull << B_PLUS | 1ull << B_MINUS | 1ull << B_STICK_L | 1ull << B_RIGHT),
@@ -305,6 +308,8 @@ int probe_cfg(void) {
     CHECK(input_pad_layout_pick("xbox_prompts", 0) == PAD_LAYOUT_NINTENDO &&
               input_pad_layout_pick("Xbox_Prompts", 1) == PAD_LAYOUT_NINTENDO,
           "pad layout: Xbox prompts keep the Nintendo positions (only the prompts change, romfs.c overlay_init)");
+    CHECK(input_pad_layout_pick("pc_prompts", 1) == PAD_LAYOUT_NINTENDO && input_pad_layout_pick("PC_Prompts", 0) == PAD_LAYOUT_XBOX,
+          "pad layout: PC prompts pick the pad layout as automatic does (only the prompts change, romfs.c overlay_init)");
     uint8_t pd[PAD_COUNT] = {0};
     pd[PAD_SOUTH] = pd[PAD_NORTH] = 1;
     CHECK(input_map_pad_buttons(pd, PAD_LAYOUT_NINTENDO) == (1ull << B_B | 1ull << B_X) &&

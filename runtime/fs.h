@@ -40,11 +40,18 @@ const char *romfs_image_path(void);                        // the romfs.bin path
 size_t romfs_overlay_count(void);
 int romfs_xbox_prompts_ready(void);                        // romfs-patches-xbox was there at start
 int romfs_xbox_prompts_active(void);                       // and was loaded (pad_layout = xbox_prompts at start)
+int romfs_pc_prompts_ready(void);                          // romfs-patches-pc was there at start
+int romfs_pc_prompts_active(void);                         // and was loaded (pad_layout = pc_prompts at start)
+// PC prompts that follow the key bindings: after a settings change (the menu calls it), with pad_layout = pc_prompts,
+// starts drawing them again in the background when the bindings differ from those drawn. Any thread.
+void romfs_pc_prompts_follow(void);
+int romfs_pc_prompts_redraw_state(void);                   // 0 none, 1 drawing, 2 drawn for the next start, -1 failed
 const char *romfs_overlay(size_t k, const char **file, uint64_t *size, int *is_added);   // RomFS path of overlay k
 void fs_trace(const char *what, const char *path);         // TOTK_TRACE=fs: one line per open
 
 // ---- fs_host.c
 void fs_host_set_profile(const char *dir);                 // profile directory; before the first storage mount only
+int fs_host_remove_tree(const char *path);                 // a directory tree, links not followed; 0 also when missing
                                                            // (default rt_config()->profile)
 int fs_save_busy(void);                                    // a save is being written: a save file open for writing,
                                                            // or save data changed in the last 3 s and not committed

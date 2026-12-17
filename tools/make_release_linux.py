@@ -523,6 +523,8 @@ HERE="$(dirname "$(readlink -f "$0")")"
 export PYTHONDONTWRITEBYTECODE=1
 export TCL_LIBRARY="$HERE/python/lib/tcl9.0"
 export TK_LIBRARY="$HERE/python/lib/tk9.0"
+# The game redraws its PC button prompts after a key binding changed (runtime/romfs.c romfs_pc_prompts_follow).
+if [ "$1" = --draw-pc-prompts ]; then exec "$HERE/python/bin/python3" "$HERE/tools/raiders_pc_prompts.py"; fi
 exec "$HERE/python/bin/python3" -m installer.gui --game {game} "$@"
 '''
 

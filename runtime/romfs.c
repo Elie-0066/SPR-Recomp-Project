@@ -512,8 +512,216 @@ static void raiders_scene_overlay(void) {
 static int xbox_prompts_ready;    // romfs-patches-xbox/manifest.tsv was next to romfs-index.bin at start
 static int xbox_prompts_active;   // and overlay_init loaded it
 
+static int pc_prompts_ready;      // romfs-patches-pc/manifest.tsv was next to romfs-index.bin at start
+static int pc_prompts_active;     // and overlay_init loaded it
+
 int romfs_xbox_prompts_ready(void) { return xbox_prompts_ready; }
 int romfs_xbox_prompts_active(void) { return xbox_prompts_active; }
+int romfs_pc_prompts_ready(void) { return pc_prompts_ready; }
+int romfs_pc_prompts_active(void) { return pc_prompts_active; }
+
+// Loads the prompts folder <index_dir>/<name> in place of romfs-patches when pad_layout is value; *ready says whether
+// its manifest was there, and the result whether it loaded. patches and wide: why overlay_init will not take it.
+static int prompts_overlay(const char *name, const char *value, const char *what, const char *patches, int wide,
+                           int *ready) {
+    char dir[2100];
+    *ready = snprintf(dir, sizeof dir, "%s/%s/manifest.tsv", index_dir, name) < (int)sizeof dir && plat_file_exists(dir);
+    if (strcasecmp(cfg_value("TOTK_PAD_LAYOUT"), value)) return 0;
+    if (!patches && *ready) {
+        dir[strlen(dir) - strlen("/manifest.tsv")] = 0;
+        int ok = overlay_load(dir, 1);
+        if (ok) rt_log("RomFS overlay: %s button prompts (%s)", what, dir);
+        else rt_log("RomFS overlay: %s failed its check (run the setup again); romfs-patches loads instead", dir);
+        return ok;
+    }
+    rt_log("RomFS overlay: pad_layout = %s, but %s; Switch prompts stay", value,
+           wide      ? "the game resolution takes the wide UI layout"
+           : patches ? "TOTK_ROMFS_PATCHES is set"
+                     : "its folder has no manifest.tsv (run the setup again)");
+    return 0;
+}
+
+// ---- PC prompts that follow the key bindings. The setup draws romfs-patches-pc for dkb.ini's bind_ lines; when a
+// binding changes later (the Controls tab, or dkb.ini by hand before a start), the prompts are drawn again in the
+// background for the next start, as the game reads them once at boot. What they are drawn from is pc_binds_text: the
+// BIND_ settings in effect, sorted, one "BIND_<button>=<value>" line each; tools/raiders_pc_prompts.py binds_text
+// writes the same text into the folder's binds.txt. When it differs from the binds.txt of the newest drawing
+// (romfs-patches-pc-next, a redraw waiting for the next start, else romfs-patches-pc), romfs_pc_prompts_follow writes
+// it to romfs-patches-pc-binds.txt and starts the command of pc-prompts-redraw.txt (written by the setup: the
+// bundled Python and the tool, or the AppImage and --draw-pc-prompts) with the install and RomFS folders on its
+// stdin. The tool draws into romfs-patches-pc-next, again when the file changed meanwhile, and overlay_init moves that
+// in place at the next start (pc_prompts_take_next).
+enum { PC_BINDS_MAX = 64 };
+typedef struct {
+    int n;
+    char key[PC_BINDS_MAX][32], value[PC_BINDS_MAX][160];
+} PcBinds;
+
+static PlatMutex redraw_lock = PLAT_MUTEX_INIT;
+static int redraw_state;   // romfs_pc_prompts_redraw_state; under redraw_lock
+
+static void pc_bind_add(const char *key, const char *value, int from_env, void *ctx) {
+    (void)from_env;
+    PcBinds *b = (PcBinds *)ctx;
+    if (strncmp(key, "BIND_", 5) || !value || !*value || strlen(key) >= sizeof b->key[0]) return;
+    int i = 0;
+    while (i < b->n && strcmp(b->key[i], key)) i++;
+    if (i == b->n) {
+        if (b->n == PC_BINDS_MAX) return;
+        snprintf(b->key[b->n++], sizeof b->key[0], "%s", key);
+    }
+    snprintf(b->value[i], sizeof b->value[0], "%s", value);   // the environment comes last and wins, as in cfg_get
+}
+
+// The bindings in effect as text (see above); 0 when it does not fit. Under redraw_lock (b is static).
+static int pc_binds_text(char *out, size_t cap) {
+    static PcBinds b;
+    b.n = 0;
+    cfg_each_active(pc_bind_add, &b);
+    int order[PC_BINDS_MAX];
+    for (int i = 0; i < b.n; i++) {   // insertion sort by name
+        int j = i;
+        for (; j > 0 && strcmp(b.key[order[j - 1]], b.key[i]) > 0; j--) order[j] = order[j - 1];
+        order[j] = i;
+    }
+    size_t n = 0;
+    out[0] = 0;
+    for (int i = 0; i < b.n; i++) {
+        int k = snprintf(out + n, cap - n, "%s=%s\n", b.key[order[i]], b.value[order[i]]);
+        if (k < 0 || (size_t)k >= cap - n) return 0;
+        n += (size_t)k;
+    }
+    return 1;
+}
+
+// 1 when the file at path holds exactly text.
+static int file_holds(const char *path, const char *text) {
+    if (!*text) return plat_file_size(path) == 0;
+    uint64_t n = 0;
+    char *got = (char *)plat_file_read(path, &n);
+    int same = got && n == strlen(text) && !memcmp(got, text, n);
+    free(got);
+    return same;
+}
+
+// The redraw command of pc-prompts-redraw.txt: a program and its one argument, one per line. 0 without it.
+static int redraw_command(char *exe, size_t ecap, char *arg, size_t acap) {
+    char path[2200];
+    snprintf(path, sizeof path, "%s/pc-prompts-redraw.txt", index_dir);
+    uint64_t n = 0;
+    char *text = (char *)plat_file_read(path, &n);
+    if (!text) return 0;
+    char *lines[2] = {0};
+    int k = 0;
+    for (char *p = text; k < 2 && p < text + n;) {
+        char *e = memchr(p, '\n', (size_t)(text + n - p));
+        if (!e) e = text + n;
+        if (e > p && e[-1] == '\r') e[-1] = 0;
+        *e = 0;
+        lines[k++] = p;
+        p = e + 1;
+    }
+    int ok = k == 2 && *lines[0] && snprintf(exe, ecap, "%s", lines[0]) < (int)ecap &&
+             snprintf(arg, acap, "%s", lines[1]) < (int)acap && plat_file_exists(exe);
+    free(text);
+    return ok;
+}
+
+// Waits for the redraw (its stdout closes as it ends), then reaps it. Its last line is the tool's JSON result.
+static void redraw_wait(void *arg) {
+    PlatChild *c = (PlatChild *)arg;
+    char tail[512] = "", buf[256];
+    for (long k; (k = plat_child_read(c, buf, sizeof buf - 1)) > 0;) {
+        buf[k] = 0;
+        size_t have = strlen(tail), add = (size_t)k;
+        if (have + add >= sizeof tail) {   // keep the end
+            size_t drop = have + add - (sizeof tail - 1);
+            if (drop > have) drop = have;
+            memmove(tail, tail + drop, have - drop + 1);
+        }
+        strncat(tail, buf, sizeof tail - strlen(tail) - 1);
+    }
+    plat_child_stop(c);
+    int pass = strstr(tail, "\"status\": \"pass\"") != NULL, busy = strstr(tail, "\"status\": \"busy\"") != NULL;
+    plat_mutex_lock(&redraw_lock);
+    redraw_state = pass || busy ? 2 : -1;
+    plat_mutex_unlock(&redraw_lock);
+    if (pass) rt_log("RomFS overlay: PC prompts drawn for the changed key bindings; they show from the next start");
+    else if (busy) rt_log("RomFS overlay: an earlier PC prompt redraw is still running; it draws the new bindings too");
+    else rt_log("RomFS overlay: the PC prompt redraw failed (%s); run the setup again", tail);
+    if (pass) romfs_pc_prompts_follow();   // a change that came as it ended
+}
+
+void romfs_pc_prompts_follow(void) {
+    if (strcasecmp(cfg_value("TOTK_PAD_LAYOUT"), "pc_prompts") || cfg_get("TOTK_ROMFS_PATCHES") || !index_dir[0])
+        return;
+    static char text[PC_BINDS_MAX * 200];
+    static int logged;
+    char path[2300], exe[1100], arg[1100];
+    plat_mutex_lock(&redraw_lock);
+    if (!pc_binds_text(text, sizeof text)) goto done;
+    snprintf(path, sizeof path, "%s/romfs-patches-pc-next/manifest.tsv", index_dir);
+    const char *newest = plat_file_exists(path) ? "romfs-patches-pc-next" : "romfs-patches-pc";
+    snprintf(path, sizeof path, "%s/%s/binds.txt", index_dir, newest);
+    if (file_holds(path, text)) goto done;
+    snprintf(path, sizeof path, "%s/romfs-patches-pc-binds.txt", index_dir);
+    if (!file_holds(path, text) && !plat_file_write_atomic(path, text, strlen(text))) {
+        if (!logged++) rt_log("RomFS overlay: cannot write %s; the PC prompts keep the old bindings", path);
+        redraw_state = -1;
+        goto done;
+    }
+    if (redraw_state == 1) goto done;   // the running redraw reads the file again before it ends
+    if (!redraw_command(exe, sizeof exe, arg, sizeof arg)) {
+        if (!logged++) rt_log("RomFS overlay: the key bindings changed, but %s/pc-prompts-redraw.txt names no redraw "
+                              "command (run the setup again); the PC prompts keep the old bindings", index_dir);
+        redraw_state = -1;
+        goto done;
+    }
+    uint32_t err = 0;
+    PlatChild *c = plat_child_start(exe, arg, &err);
+    char folders[4400];
+    const char *romfs = rt_config()->romfs;
+    snprintf(folders, sizeof folders, "%s\n%s\n", index_dir, romfs ? romfs : "");
+    if (!c || !plat_child_write(c, folders, strlen(folders)) || !plat_thread_spawn(redraw_wait, c, "pc prompts", 1 << 20)) {
+        if (c) plat_child_stop(c);
+        rt_log("RomFS overlay: cannot start %s %s (error %u); the PC prompts keep the old bindings", exe, arg, err);
+        redraw_state = -1;
+        goto done;
+    }
+    redraw_state = 1;
+    rt_log("RomFS overlay: the key bindings changed; drawing the PC prompts again for the next start (%s %s)", exe, arg);
+done:
+    plat_mutex_unlock(&redraw_lock);
+}
+
+int romfs_pc_prompts_redraw_state(void) {
+    plat_mutex_lock(&redraw_lock);
+    int s = redraw_state;
+    plat_mutex_unlock(&redraw_lock);
+    return s;
+}
+
+// At start, before romfs-patches-pc loads: a redraw finished since the last start replaces it.
+static void pc_prompts_take_next(void) {
+    char next[2100], cur[2100], old[2100], manifest[2200];
+    snprintf(next, sizeof next, "%s/romfs-patches-pc-next", index_dir);
+    snprintf(manifest, sizeof manifest, "%s/manifest.tsv", next);
+    if (!plat_file_exists(manifest)) return;
+    snprintf(cur, sizeof cur, "%s/romfs-patches-pc", index_dir);
+    snprintf(old, sizeof old, "%s/romfs-patches-pc-old", index_dir);
+    fs_host_remove_tree(old);
+    if (plat_fs_kind(cur) != PLAT_FS_MISSING && plat_fs_rename(cur, old, 0)) {
+        rt_log("RomFS overlay: cannot move %s aside; the PC prompts drawn since stay in %s", cur, next);
+        return;
+    }
+    if (plat_fs_rename(next, cur, 0)) {
+        rt_log("RomFS overlay: cannot rename %s; the PC prompts drawn before stay", next);
+        plat_fs_rename(old, cur, 0);
+        return;
+    }
+    fs_host_remove_tree(old);
+    rt_log("RomFS overlay: PC prompts drawn for the changed key bindings are in place (%s)", cur);
+}
 
 static void overlay_init(void) {
     // TOTK_ROMFS_PATCHES unset: romfs-patches next to romfs-index.bin if it has a manifest (tools/make_romfs_patches.py).
@@ -521,10 +729,11 @@ static void overlay_init(void) {
     // the UI laid out for that shape (make_romfs_patches.py --aspect), when the game version has the camera aspect patch
     // the layout goes with (res_wants_wide_overlay).
     // With pad_layout = xbox_prompts, romfs-patches-xbox in its place: the same patches with the A/B and X/Y prompts
-    // swapped (make_romfs_patches.py --xbox-prompts). The game reads the archives once at boot, so the prompts stay
-    // until restart even though the layout itself changes live. Each folder replaces romfs-patches as a whole and the
-    // setup builds no wide folder with Xbox prompts, so a wide game resolution keeps the Switch prompts.
-    char def[2100], xbox[2100];
+    // swapped (tools/raiders_xbox_prompts.py); with pc_prompts, romfs-patches-pc: the prompts drawn as the keyboard
+    // and mouse (tools/raiders_pc_prompts.py). The game reads the archives once at boot, so the prompts stay until
+    // restart even though the layout itself changes live. Each folder replaces romfs-patches as a whole and the setup
+    // builds no wide folder with these prompts, so a wide game resolution keeps the Switch prompts.
+    char def[2100];
     const char *patches = cfg_get("TOTK_ROMFS_PATCHES");
     int wide = 0;
     unsigned out[2];
@@ -552,22 +761,11 @@ static void overlay_init(void) {
                    rt_game_version ? "make_romfs_patches.py" : "dkb_wide_layout.py", out[0], out[1]);
         }
     }
-    xbox_prompts_ready =
-        snprintf(xbox, sizeof xbox, "%s/romfs-patches-xbox/manifest.tsv", index_dir) < (int)sizeof xbox &&
-        plat_file_exists(xbox);
-    int want_xbox = !strcasecmp(cfg_value("TOTK_PAD_LAYOUT"), "xbox_prompts");
-    if (!patches && want_xbox && xbox_prompts_ready) {
-        xbox[strlen(xbox) - strlen("/manifest.tsv")] = 0;
-        xbox_prompts_active = overlay_load(xbox, 1);
-        if (xbox_prompts_active) rt_log("RomFS overlay: Xbox button prompts (%s)", xbox);
-        else rt_log("RomFS overlay: %s failed its check (run the setup again); romfs-patches loads instead", xbox);
-    } else if (want_xbox) {
-        rt_log("RomFS overlay: pad_layout = xbox_prompts, but %s; Switch prompts stay",
-               wide      ? "the game resolution takes the wide UI layout"
-               : patches ? "TOTK_ROMFS_PATCHES is set"
-                         : "romfs-patches-xbox has no manifest.tsv (run the setup again)");
-    }
-    if (!patches && !xbox_prompts_active && snprintf(def, sizeof def, "%s/romfs-patches/manifest.tsv", index_dir) < (int)sizeof def &&
+    xbox_prompts_active = prompts_overlay("romfs-patches-xbox", "xbox_prompts", "Xbox", patches, wide, &xbox_prompts_ready);
+    if (!patches && !strcasecmp(cfg_value("TOTK_PAD_LAYOUT"), "pc_prompts")) pc_prompts_take_next();
+    pc_prompts_active = prompts_overlay("romfs-patches-pc", "pc_prompts", "keyboard and mouse", patches, wide,
+                                        &pc_prompts_ready);
+    if (!patches && !xbox_prompts_active && !pc_prompts_active && snprintf(def, sizeof def, "%s/romfs-patches/manifest.tsv", index_dir) < (int)sizeof def &&
         plat_file_exists(def)) {
         def[strlen(def) - strlen("/manifest.tsv")] = 0;
         patches = def;

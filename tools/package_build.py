@@ -95,6 +95,8 @@ def main():
     n = copy_tree(build / 'romfs-patches', out / 'romfs-patches')
     if (build / 'romfs-patches-xbox').is_dir():   # pad_layout = xbox_prompts (make_romfs_patches.py --xbox-prompts)
         n += copy_tree(build / 'romfs-patches-xbox', out / 'romfs-patches-xbox')
+    if (build / 'romfs-patches-pc').is_dir():     # pad_layout = pc_prompts (tools/raiders_pc_prompts.py)
+        n += copy_tree(build / 'romfs-patches-pc', out / 'romfs-patches-pc')
     n += copy_tree(exefs, out / 'exefs')
     n += copy_tree(fonts, out / 'shared-fonts')
     if not a.no_shader_cache and (build / 'shader-cache').is_dir():

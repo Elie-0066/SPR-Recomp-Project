@@ -146,6 +146,8 @@ static int remove_tree(const char *path) {
     return bad | (plat_fs_rmdir(path) ? -1 : 0);
 }
 
+int fs_host_remove_tree(const char *path) { return remove_tree(path); }
+
 // ---- save transactions
 // The save mount's root is a working copy, made from the newest save when the first save mount appears. Commit copies
 // it to a staging directory, which a rename makes a finished commit, and swaps that in for the committed save:

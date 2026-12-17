@@ -46,6 +46,14 @@ EXEFS_FILES = ('main', 'main.npdm', 'rtld', 'sdk', 'subsdk0')
 NUP_PART = '.setup-nup'   # the .nup is extracted here, inside the install folder, then renamed into place
 XBOX_DIR = 'romfs-patches-xbox'   # the Xbox button prompts (Prepare.xbox_prompts)
 XBOX_TOOL = 'raiders_xbox_prompts.py'
+PC_DIR = 'romfs-patches-pc'       # the keyboard and mouse button prompts (Prepare.pc_prompts)
+# The game draws them again after a binding changed (runtime/romfs.c romfs_pc_prompts_follow) with the command in
+# PC_REDRAW, into these folders and files.
+PC_REDRAW = 'pc-prompts-redraw.txt'
+PC_REDRAW_DIRS = tuple(PC_DIR + s for s in ('-next', '-next.tmp', '-next.old', '-old'))
+PC_REDRAW_FILES = (PC_REDRAW, PC_DIR + '-binds.txt', PC_DIR + '.lock')
+PC_TOOL = 'raiders_pc_prompts.py'
+PC_ICONS = 'button_icons.py'      # TotK Recomp's icon drawings, which PC_TOOL imports
 # Work space beyond the RomFS: about 1.3 GB of generated C, 0.4 GB of objects, the 300 MB executable, the shader and
 # pipeline caches.
 TEMP_NEED = 6 << 30
@@ -205,8 +213,8 @@ def nup_source(layout, path, select):
 def plain_destination(dest, dlls=()):
     files = (STATE, STATE + '.tmp', DEST_OWNER, '.dkb-setup.lock', 'dkb.ini', 'dkb.ini.tmp', 'totk.ini',
              'totk.ini.tmp', 'romfs-index.bin', 'seed-nvn2.bin', EXE_NAME, 'totk_xlate' + B.EXE, 'totk_xlate.id',
-             *(p.name for p in dlls))
-    for name in ('exefs', 'romfs', NUP_PART, XBOX_DIR, *files, *(name + '.setup-part' for name in files)):
+             *PC_REDRAW_FILES, *(p.name for p in dlls))
+    for name in ('exefs', 'romfs', NUP_PART, XBOX_DIR, PC_DIR, *PC_REDRAW_DIRS, *files, *(name + '.setup-part' for name in files)):
         B.plain_tree(dest / name)
 
 
@@ -360,6 +368,7 @@ def preflight(layout, options, dest, temp, rep):
         rep.warning('warn.spr_version_experimental', version=version['display_version'])
     missing = [p for p in (layout.clang, layout.ninja, layout.recomp / 'gen.py', layout.tools / 'shader_census.py',
                            layout.tools / 'romfs_index.py', layout.tools / 'build_game.py', layout.tools / XBOX_TOOL,
+                           layout.tools / PC_TOOL, layout.tools / PC_ICONS,
                            *([layout.tools / 'extract_nup.py'] if nup_arg else []),
                            layout.runtime / 'nvn2_lower.cpp', layout.tools / 'data' / f'expected-{GAME}.json')
                if not p.is_file()]
@@ -634,7 +643,8 @@ class Prepare(Step):
 
     def key(self, ctx):
         return B.digest(ctx.keys['compile'], ctx.keys['dkb_translator'], ctx.state['lang'],
-                        B.sha256(ctx.layout.tools / XBOX_TOOL))
+                        B.sha256(ctx.layout.tools / XBOX_TOOL), B.sha256(ctx.layout.tools / PC_TOOL),
+                        B.sha256(ctx.layout.tools / PC_ICONS))
 
     def current(self, ctx, record):
         return record.get('selftest') is True
@@ -645,29 +655,50 @@ class Prepare(Step):
         # The runtime reads dkb.ini for this target (runtime/cfg.c), the settings file of every non-TotK build.
         ini.write(ctx.dest, ctx.state['lang'], ctx.layout.ini_example, 'dkb.ini', fallback='totk.ini')
         self.xbox_prompts(ctx)
+        self.pc_prompts(ctx)
         run_tool(ctx, self.id, [ctx.dest / EXE_NAME, '--selftest'])
         return {'selftest': True}
 
     def xbox_prompts(self, ctx):
         """romfs-patches-xbox: the pictogram font with the A/B and X/Y prompts swapped, for pad_layout = xbox_prompts
-        (tools/raiders_xbox_prompts.py; runtime/romfs.c overlay_init loads it next to romfs-index.bin). Written on
-        every install, so the menu choice works without another run of the setup. Optional: when it fails, the game
-        keeps the Switch prompts and the menu says the files are missing, so the setup warns and goes on."""
-        out = ctx.dest / XBOX_DIR
+        (tools/raiders_xbox_prompts.py; runtime/romfs.c overlay_init loads it next to romfs-index.bin)."""
+        self.prompts(ctx, XBOX_DIR, XBOX_TOOL, 'xbox', [])
+
+    def pc_prompts(self, ctx):
+        """romfs-patches-pc: the prompts drawn as the keyboard keys and mouse buttons of dkb.ini's bindings, for
+        pad_layout = pc_prompts (tools/raiders_pc_prompts.py). A binding changed later is drawn by the game itself
+        with the command PC_REDRAW names: the AppImage (its AppRun runs the tool for --draw-pc-prompts, as the mount
+        goes away), else this Python and the tool. A redraw the game left for its next start is older than this one."""
+        for name in PC_REDRAW_DIRS:
+            shutil.rmtree(ctx.dest / name, ignore_errors=True)
+        ini_file = ctx.dest / 'dkb.ini'
+        if self.prompts(ctx, PC_DIR, PC_TOOL, 'pc', ['--binds', ini_file] if ini_file.is_file() else []):
+            appimage = os.environ.get('APPIMAGE')
+            command = ([appimage, '--draw-pc-prompts'] if appimage else
+                       [Path(ctx.layout.python).resolve(), (ctx.layout.tools / PC_TOOL).resolve()])
+            (ctx.dest / PC_REDRAW).write_text(''.join(f'{c}\n' for c in command), encoding='utf-8', newline='\n')
+
+    def prompts(self, ctx, folder, tool, name, extra):
+        """Writes the prompts folder with tool. Written on every install, so the menu choice works without another run
+        of the setup. Optional: when it fails, the game keeps the Switch prompts and the menu says the files are
+        missing, so the setup warns and goes on (False)."""
+        out = ctx.dest / folder
         B.ensure_plain(out)
         if out.exists():
             B.plain_tree(out)
             shutil.rmtree(out)
         try:
-            run_tool(ctx, self.id, [ctx.layout.python, ctx.layout.tools / XBOX_TOOL, '--romfs', ctx.info['romfs_dir'],
-                                    '--out', out], name=f'{self.id}-xbox')
+            run_tool(ctx, self.id, [ctx.layout.python, ctx.layout.tools / tool, '--romfs', ctx.info['romfs_dir'],
+                                    '--out', out, *extra], name=f'{self.id}-{name}')
         except InstallError as error:
             if error.id != 'dkb.tool_failed':
                 raise
             if out.exists():
                 shutil.rmtree(out)
-            ctx.reporter.warning('warn.xbox_prompts_failed', code=error.params.get('code'),
+            ctx.reporter.warning(f'warn.{name}_prompts_failed', code=error.params.get('code'),
                                  log=str(error.params.get('log')))
+            return False
+        return True
 
 
 class Cleanup(Step):
