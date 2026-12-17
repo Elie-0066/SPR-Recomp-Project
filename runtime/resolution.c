@@ -96,7 +96,16 @@ static int bigger(void) {
     return R.ow != BASE_W || R.oh != BASE_H || R.scene_set;
 }
 
+// SPR with its 3D at the output's size (raiders_3d = full): the same agl heap, "DynamicTextureAllocatorMem" in
+// System/HeapSize/Product.Nin_Ounce_NVN2.HeapDef.byml.zs (307200 KiB, carved from "Graphics", whose size -1 takes what
+// is left), holds the render targets. Sized for the 3D at two thirds of the output, it ran out early in the fourth
+// mission (map 4) (the target lookup in main+0x32a5f00 then read its null result at main+0x32a7ca8). The full-size 3D
+// targets take about 2.25 times the memory, so the heap grows by 1.5 times its shipped size, to 2.5 times; the
+// application pool grows by the same amount (memory.c), so Graphics and no other heap shrinks.
+#define RAIDERS_DTA_EXTRA_KIB (307200ull * 3 / 2)
+
 uint64_t res_heap_extra_kib(void) {
+    if (raiders_scene_full()) return RAIDERS_DTA_EXTRA_KIB;
     if (!bigger()) return 0;
     double grow = fmax(0.0, (double)R.ow * R.oh / (BASE_W * BASE_H) - 1.0) +
                   fmax(0.0, (double)R.sw * R.sh / (SCENE_W * SCENE_H) - 1.0);
@@ -177,7 +186,7 @@ int res_heapdef_build(const void *in, size_t n, void **out, size_t *out_n) {
     int32_t dta, gfx;
     memcpy(&dta, b.p + dta_at, 4);
     memcpy(&gfx, b.p + gfx_at, 4);
-    int32_t dta2 = dta + (int32_t)extra, gfx2 = gfx + (int32_t)extra;
+    int32_t dta2 = dta + (int32_t)extra, gfx2 = gfx < 0 ? gfx : gfx + (int32_t)extra;   // -1 (SPR): the rest, grown with the pool
     memcpy(b.p + dta_at, &dta2, 4);
     memcpy(b.p + gfx_at, &gfx2, 4);
     size_t cap = ZSTD_compressBound(b.n);

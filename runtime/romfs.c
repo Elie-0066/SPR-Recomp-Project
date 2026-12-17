@@ -503,7 +503,10 @@ static void heapdef_overlay(void) {
 
 // Splatoon Raiders' graphics settings with its upscaler off, for TOTK_RAIDERS_3D=full (resolution.c raiders_scene_build).
 static void raiders_scene_overlay(void) {
-    if (raiders_scene_full()) rewrite_overlay("Gyml/Default.game__gfx__parameter__ModuleParam.bgyml", raiders_scene_build);
+    if (!raiders_scene_full()) return;
+    rewrite_overlay("Gyml/Default.game__gfx__parameter__ModuleParam.bgyml", raiders_scene_build);
+    // The full-size 3D needs a larger render-target heap (resolution.c RAIDERS_DTA_EXTRA_KIB).
+    rewrite_overlay("System/HeapSize/Product.Nin_Ounce_NVN2.HeapDef.byml.zs", res_heapdef_build);
 }
 
 static int xbox_prompts_ready;    // romfs-patches-xbox/manifest.tsv was next to romfs-index.bin at start
